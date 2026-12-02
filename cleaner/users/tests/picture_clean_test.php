@@ -82,11 +82,40 @@ final class picture_clean_test extends \advanced_testcase {
     public function test_execute_keeps_pictures_of_retained_users(): void {
         $this->resetAfterTest();
         $contextid = $this->create_user_with_picture('retained.user');
+        // A user to clean, so that the cleaner does not stop early with no users to update.
         $this->getDataGenerator()->create_user(['username' => 'production.user']);
         set_config('keepusernames', 'retained.user', 'cleaner_users');
 
         $this->run_cleaner();
 
         $this->assertFalse(get_file_storage()->is_area_empty($contextid, 'user', 'icon', false, false));
+    }
+
+    /**
+     * The pictures of every chunk of user ids go, not only the first chunk's.
+     */
+    public function test_execute_deletes_pictures_in_every_chunk(): void {
+        $this->resetAfterTest();
+        $contexts = [
+            $this->create_user_with_picture('production.user1'),
+            $this->create_user_with_picture('production.user2'),
+            $this->create_user_with_picture('production.user3'),
+        ];
+
+        // One id per query, so three users make three chunks.
+        $cleaner = new class (['dryrun' => false, 'verbose' => false]) extends clean {
+            /** @var int One id per chunk. */
+            const ID_CHUNK = 1;
+        };
+        ob_start();
+        try {
+            $cleaner::execute();
+        } finally {
+            ob_end_clean();
+        }
+
+        foreach ($contexts as $contextid) {
+            $this->assertTrue(get_file_storage()->is_area_empty($contextid, 'user', 'icon', false, false));
+        }
     }
 }

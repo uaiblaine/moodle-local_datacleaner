@@ -17,6 +17,9 @@
 /**
  * CLI script to list the contenthash of all files in the system.
  *
+ * After a header line, prints each distinct contenthash of the {files} table, one per line; directory entries
+ * ('.') are excluded.
+ *
  * @package    local_datacleaner
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -28,12 +31,14 @@ require_once($CFG->libdir . '/clilib.php');
 
 global $DB;
 
-// Emit a throwaway line that can be used to ensure this script has been spawned
-// before ownership on the target directory is modified.
+// A header line, not a hash: a calling script can wait for it to know this script has started
+// before it changes the ownership of the target directory.
 echo "Remaining files...\n";
 
+// Streamed row by row: a large site has millions of hashes.
 $sql = "SELECT DISTINCT contenthash FROM {files} WHERE filename != '.'";
-$result = $DB->get_records_sql($sql);
+$result = $DB->get_recordset_sql($sql);
 foreach ($result as $hash) {
     echo "{$hash->contenthash}\n";
 }
+$result->close();

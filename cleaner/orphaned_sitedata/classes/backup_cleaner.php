@@ -17,7 +17,7 @@
 namespace cleaner_orphaned_sitedata;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Deletes every backup file stored in a course context (component 'backup'), orphaned or not.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -25,7 +25,7 @@ namespace cleaner_orphaned_sitedata;
  */
 class backup_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be deleted.
      *
      * @var mixed
      */
@@ -34,7 +34,7 @@ class backup_cleaner {
     /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be deleted.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;
@@ -59,9 +59,9 @@ class backup_cleaner {
     }
 
     /**
-     * Delete backup files if not dryrun.
+     * Delete the backup files, or only list them in a dry run.
      *
-     * @param int $countdown Counter for logging purposes.
+     * @param int $countdown Number of files left, printed with each file in verbose mode.
      * @return void
      */
     private function delete_backup_files($countdown) {
@@ -73,6 +73,24 @@ class backup_cleaner {
         $results = $DB->get_recordset_sql($sql);
         $filestorage = get_file_storage();
 
+        try {
+            $this->delete_backup_records($results, $filestorage, $countdown);
+        } finally {
+            $results->close();
+        }
+    }
+
+    /**
+     * Delete, or only list in a dry run, each backup file of the recordset.
+     *
+     * A record whose stored file cannot be loaded is reported and skipped, so one inconsistent row does not
+     * stop the wash.
+     *
+     * @param \moodle_recordset $results The backup file records.
+     * @param \file_storage $filestorage The file storage.
+     * @param int $countdown Number of files left, printed with each file in verbose mode.
+     */
+    private function delete_backup_records(\moodle_recordset $results, \file_storage $filestorage, int $countdown): void {
         foreach ($results as $file) {
             clean::debug(
                 sprintf(
@@ -96,7 +114,8 @@ class backup_cleaner {
             );
 
             if (!$fileref) {
-                cli_error('Cannot find and delete: ' . $fileref);
+                clean::println(get_string('backupfilemissing', 'cleaner_orphaned_sitedata', $file->id));
+                continue;
             }
 
             if (!$this->dryrun) {

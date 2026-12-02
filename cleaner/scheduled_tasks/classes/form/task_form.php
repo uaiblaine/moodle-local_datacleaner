@@ -15,6 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace cleaner_scheduled_tasks\form;
+
 use html_writer;
 use moodleform;
 
@@ -54,7 +55,12 @@ class task_form extends moodleform {
         $mform->addGroup($headerarray, 'header_array', '', ' ', false);
 
         // Header for each column.
-        $mform->addElement('static', 'description', 'Component', 'Task Name');
+        $mform->addElement(
+            'static',
+            'description',
+            get_string('columncomponent', 'cleaner_scheduled_tasks'),
+            get_string('columntaskname', 'cleaner_scheduled_tasks')
+        );
 
         global $DB;
         $cleanertasks = $DB->get_records_sql("SELECT *
@@ -72,20 +78,22 @@ class task_form extends moodleform {
             $addcomponent[] = $component;
             $name = $task->get_name();
 
-            // Create the next element.
-            $status = ($task->get_disabled() == 0) ? "enabled" : "disabled";
+            $status = ($task->get_disabled() == 0)
+                ? get_string('enabled', 'cleaner_scheduled_tasks')
+                : get_string('disabled', 'cleaner_scheduled_tasks');
+            $label = get_string('taskstatus', 'cleaner_scheduled_tasks', (object) ['name' => s($name), 'status' => $status]);
 
-            // Key by which returned data is group on in the associative array, must be unique for each task.
+            // The task class without the leading backslash that task_scheduled.classname has; index.php adds it back.
             $cbkey = "$class";
             $rendertasks[] = &$mform->createElement(
                 'advcheckbox',
                 $cbkey,
                 '',
-                "$name: Currently $status<br><small class='text-dim ml-4'> \\$class</small>",
+                $label . html_writer::empty_tag('br') . html_writer::tag('small', s('\\' . $class), ['class' => 'text-dim ml-4']),
                 ['group' => 1]
             );
 
-            // We have our current saved settings as the default value.
+            // Tick the tasks already stored in cleaner_scheduled_tasks.
             $default = 0;
 
             foreach ($cleanertasks as $cleanertask) {
@@ -98,7 +106,7 @@ class task_form extends moodleform {
             $nexttaskcomponent = (isset($tasks[$key + 1])) ? $tasks[$key + 1]->get_component() : null;
 
             if (isset($addcomponent[0]) && $component != $nexttaskcomponent) {
-                // If different component to the next, then we add group.
+                // The task manager returns tasks sorted by component, so close the group before the next component's tasks.
                 $mform->addGroup($rendertasks, $class, $component, '<br>', false);
                 $rendertasks = [];
             }

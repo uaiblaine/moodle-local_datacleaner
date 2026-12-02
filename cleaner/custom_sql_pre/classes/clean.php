@@ -17,7 +17,7 @@
 namespace cleaner_custom_sql_pre;
 
 /**
- * Data cleaner class for custom sql pre.
+ * Runs administrator-supplied SQL in the pre-wash phase.
  *
  * @package    cleaner_custom_sql_pre
  * @copyright  2019 Srdjan Janković <srdjan@catalyst.net.nz>
@@ -25,7 +25,9 @@ namespace cleaner_custom_sql_pre;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the wash output for this cleaner.
+     *
+     * @var string
      */
     const TASK = 'Custom SQL query in pre phase';
 

@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Library functions for data cleaner.
+ * Output helpers and the production safety checks, shared by cli/clean.php and the postwash scheduled task.
  *
  * @package    local_datacleaner
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -44,7 +44,10 @@ function print_message($text, $highlight = false) {
 }
 
 /**
- * Print a message about aborting.
+ * Print a reason for aborting.
+ *
+ * The first call in a process also prints a header built from $prefix, e.g. "Aborting for the following
+ * reason(s):"; later calls print the reason only.
  *
  * @param string $prefix    The prefix to the reason header.
  * @param string $text      The text to print.
@@ -62,47 +65,34 @@ function abort_message($prefix, $text, $highlight = false) {
 }
 
 /**
- * Safety checks.
+ * Refuse to wash a site that may be production, printing every reason {@see lib::get_unsafe_reasons()} gives.
  *
- * Make sure it's safe for us to continue. Don't wash prod!
+ * An unsafe site makes the process exit with status 1, or throw when $isscheduledtask is set, unless $dryrun is
+ * set. {@see clean::run_wash()} applies the same rule again, so a door that forgets this call still refuses.
  *
  * @param bool $dryrun If true, just reports potential issues without aborting.
  * @param bool $isscheduledtask If true, throws an exception instead of exiting to properly fail the scheduled task.
+ * @param bool $force Skip only the check of the production URL stored in the database (the --force option).
  *
- * @return bool True if it is unsafe to proceed.
+ * @return bool True if it is unsafe to proceed; only a dry run can return true.
  */
-function safety_checks($dryrun, $isscheduledtask = false) {
-    global $CFG, $DB;
-
-    $willdie = false;
+function safety_checks($dryrun, $isscheduledtask = false, $force = false) {
     $abort = $dryrun ? 'Would abort' : 'Aborting';
 
-    // 1. Is $CFG->wwwroot the same as it was when this module was installed.
-    if (!lib::is_original_wwwroot_set()) {
-        abort_message(
-            $abort,
-            "No \$CFG->original_wwwroot has been saved yet. This needs to be set explicitly to run\n" .
-            "Visit local/datacleaner/ on the production site to auto set this up.",
-            true
-        );
-        $willdie = true;
-    } else if (lib::is_original_wwwroot()) {
-        abort_message($abort, "\$CFG->wwwroot is '{$CFG->wwwroot}'. This is what I have saved as the production URL.", true);
-        $willdie = true;
+    $reasons = lib::get_unsafe_reasons((bool) $force);
+    // A refused run prints its reasons and writes nothing, so say so before the first print_message().
+    clean::set_refused(!empty($reasons));
+    foreach ($reasons as $reason) {
+        abort_message($abort, $reason . "\n", true);
     }
-
-    // 2. Check for an explicit flag in config.php just to be extra mega cautious!
-    if (empty($CFG->config_php_settings['local_datacleaner_allowexecution'])) {
-        abort_message($abort, get_string('error:explicitconfigphp', 'local_datacleaner'), true);
-        $willdie = true;
-    }
+    $willdie = !empty($reasons);
 
     if ($willdie && !$dryrun) {
         if ($isscheduledtask) {
-            throw new \Exception(get_string('scheduledtaskpostwasherror', 'local_datacleaner'));
+            throw new \moodle_exception('scheduledtaskpostwasherror', 'local_datacleaner');
         }
         exit(1);
     }
 
-    return $willdie;    /* For dryrun */
+    return $willdie;
 }

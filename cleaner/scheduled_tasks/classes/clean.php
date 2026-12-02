@@ -25,8 +25,8 @@ namespace cleaner_scheduled_tasks;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Get the settings section url.
-     * @param string $name Section name.
+     * Get the settings section url: this cleaner's own task selection page, not an admin settings section.
+     * @param string $name Section name, unused.
      * @return \moodle_url the settings section URL
      */
     public static function get_settings_section_url($name) {

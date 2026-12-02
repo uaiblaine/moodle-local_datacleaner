@@ -23,8 +23,8 @@
  */
 
 $string['keepsiteadmins'] = 'Keep site admins unmodified';
-$string['keepsiteadminsdesc'] = 'Tick to avoid modifying site administrator accounts and data.';
+$string['keepsiteadmins_desc'] = 'Tick to avoid modifying site administrator accounts and data.';
 $string['keepusernames'] = 'Non site administrator usernames';
-$string['keepusernamesdesc'] = 'A comma separated list of non site administrator usernames that should be untouched.';
+$string['keepusernames_desc'] = 'A comma separated list of non site administrator usernames that should be untouched.';
 $string['pluginname'] = 'Scramble user data';
 $string['privacy:metadata'] = 'The cleaner users plugin does not store any personal data.';

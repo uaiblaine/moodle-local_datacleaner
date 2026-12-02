@@ -17,16 +17,15 @@
 namespace cleaner_sitedata;
 
 /**
- *
- * Supported file types class for sitedata cleaner.
+ * The mimetypes the sitedata cleaner can replace, with their extensions and placeholder files in fixtures/.
  *
  * @package    cleaner_sitedata
  * @copyright  2015 Ghada El-Zoghbi <ghada@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class cleaner_sitedata_supported_file_types {
-    // Here's a list of file types for reference:
-    // http://www.freeformatter.com/mime-types-list.html .
+    // The constants must equal {files}.mimetype as Moodle sets it: the type core_filetypes gives
+    // the file's extension, see file_storage::mimetype().
 
     /**
      * MIME type for 7z files.
@@ -337,21 +336,21 @@ class cleaner_sitedata_supported_file_types {
     const MIMETYPE_DEFAULT = 'text/plain';
 
     /**
-     * Supported file types.
+     * Mimetype => comma-separated extensions; also the options of the 'File types' setting.
      *
      * @var array
      */
     private $supportedfiletypes = [];
 
     /**
-     * Placeholder.
+     * Base name of the placeholder files in fixtures/.
      *
      * @var string
      */
     private $placeholder = 'placeholder';
 
     /**
-     * Default text.
+     * Extension of the placeholder used for unsupported types.
      *
      * @var string
      */
@@ -410,16 +409,16 @@ class cleaner_sitedata_supported_file_types {
 
     /**
      * Returns an array of available mime types and their corresponding file extensions.
-     * @return array of availble mime types.
+     * @return array Mimetype => comma-separated extensions, e.g. 'image/jpeg' => 'jpg, jpeg'.
      */
     public function get_supported_file_types() {
         return $this->supportedfiletypes;
     }
 
     /**
-     * Returns the file extension for the specified file type.
-     * @param string $type - a mime type.
-     * @return string extension. 'unknown' string if the type is unknown or unsupported.
+     * Returns the file extensions for the specified file type.
+     * @param string $type - a mime type, matched case-sensitively.
+     * @return string Comma-separated extensions, e.g. 'jpg, jpeg'; 'unknown' if the type is not listed.
      */
     public function get_file_extension_for_type($type) {
         if (isset($this->supportedfiletypes[$type])) {
@@ -431,12 +430,13 @@ class cleaner_sitedata_supported_file_types {
     /**
      * Returns the placeholder file name for the specified file type.
      * @param string $type - a mime type.
-     * @return string the name of the placeholder file.
+     * @return array [mimetype, filename]: the lower-cased type and its placeholder when fixtures/ has one,
+     *     else ['text/plain', 'placeholder.txt'].
      */
     public function get_placeholder_file_name_for_type($type) {
         global $CFG;
 
-        // Set the defaults.
+        // Fallback for unsupported types and missing placeholders.
         $filename = $this->placeholder . $this->defaultext;
         $mimetype = self::MIMETYPE_DEFAULT;
 
@@ -444,9 +444,7 @@ class cleaner_sitedata_supported_file_types {
         // coming from the database.
         $type = trim(strtolower($type));
 
-        // Do we support this type?
         if (isset($this->supportedfiletypes[$type])) {
-            // Yes. Now get the extension of the file.
             $ext = $this->supportedfiletypes[$type];
 
             // If there's more than one extension, check which file we have that is the placeholder.
@@ -470,7 +468,6 @@ class cleaner_sitedata_supported_file_types {
                 }
             }
         }
-        // Return our results.
         return [$mimetype, $filename];
     }
 }

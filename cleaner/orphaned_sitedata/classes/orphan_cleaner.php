@@ -20,7 +20,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Deletes content files in the file pool ($CFG->filedir) that no {files} record references.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -28,30 +28,37 @@ use RecursiveIteratorIterator;
  */
 class orphan_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be deleted.
      *
      * @var mixed
      */
     private $dryrun;
 
     /**
-     * Delete count.
+     * Orphaned files found so far, for the progress output.
      *
      * @var int
      */
     private $deletecount = 0;
 
     /**
-     * Delete bytes.
+     * Total size in bytes of the orphaned files found so far.
      *
      * @var int
      */
     private $deletebytes = 0;
 
     /**
+     * The directories scanned so far, as real paths.
+     *
+     * @var string[]
+     */
+    private $scanned = [];
+
+    /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be deleted.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;
@@ -72,28 +79,43 @@ class orphan_cleaner {
     }
 
     /**
-     * Delete orphaned files.
+     * The directories this cleaner has scanned, as real paths.
+     *
+     * @return string[]
+     */
+    public function get_scanned_directories(): array {
+        return $this->scanned;
+    }
+
+    /**
+     * Delete orphaned files from the file pool: $CFG->filedir when config.php sets it, else the dataroot's
+     * filedir, the same choice as core's {@see \file_system_filedir::__construct()}.
+     *
+     * Only the file pool is scanned: the automated backup destination is a flat directory of backup files,
+     * whose names are not content hashes, so this cleaner would read every one of them as orphaned.
      */
     private function delete_orphaned_files() {
         global $CFG;
 
-        $directories = [$CFG->dataroot . '/filedir'];
-
-        $backup = get_config('backup')->backup_auto_destination;
-        if ($backup != '') {
-            $directories[] = $backup;
-        }
+        $directories = [$CFG->filedir ?? $CFG->dataroot . '/filedir'];
 
         foreach ($directories as $directory) {
-            if (!is_dir($directory)) {
-                clean::debug('Directory not found, skipping: ' . $directory);
+            // A missing or unreadable directory has no real path: scanning it would start from the file
+            // system root.
+            $real = is_dir($directory) ? realpath($directory) : false;
+            if ($real === false) {
+                clean::println('Directory not found, skipping: ' . $directory);
+                continue;
             }
-            $this->delete_orphaned_files_from(realpath($directory));
+            $this->scanned[] = $real;
+            $this->delete_orphaned_files_from($real);
         }
     }
 
     /**
      * Delete orphaned files from the given directory.
+     *
+     * Only its subdirectories named 00 to ff, the file pool's first-byte level, are scanned.
      *
      * @param string $directory The directory to scan for orphaned files.
      */
@@ -155,7 +177,7 @@ class orphan_cleaner {
      * Get the list of database files starting with the given first byte.
      *
      * @param string $firstbyte The first byte of the content hash, in hexadecimal (e.g. '0a').
-     * @return array An associative array of content hashes (without the first byte) that exist.
+     * @return array Records keyed by full content hash, the name of the file in the pool.
      */
     private function get_database_files_starting_with($firstbyte) {
         global $DB;

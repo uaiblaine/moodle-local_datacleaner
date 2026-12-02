@@ -27,9 +27,10 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(\cleaner_custom_sql_post\clean::class)]
 final class custom_test extends advanced_testcase {
     /**
-     * Initialise a cleaner object to reset static options.
+     * Restore the default dryrun and verbose options for the tests that follow.
      *
-     * This prevents impact on other tests which assume default options.
+     * The cleaner constructor merges its options into a static shared by every cleaner class, which
+     * resetAfterTest() does not restore.
      *
      * @return void
      * @throws coding_exception
@@ -41,7 +42,10 @@ final class custom_test extends advanced_testcase {
     }
 
     /**
-     * Tests that SQL is executed correctly for both pre and post custom SQL cleaners.
+     * Tests that both custom SQL cleaners run the configured SQL with the table prefix expanded.
+     *
+     * The SQL names a missing table, so the database error carries the SQL that was sent. The dry-run pass only
+     * checks that nothing throws.
      *
      * @return void
      */
@@ -72,5 +76,21 @@ final class custom_test extends advanced_testcase {
             $cleaner = new $class([$param => true, 'dryrun' => true, 'verbose' => false]);
             $cleaner->execute();
         }
+    }
+
+    /**
+     * A semicolon inside a quoted literal belongs to the literal, and statements split on the others.
+     */
+    public function test_semicolon_inside_a_literal(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+        set_config('unittestsqlsplit', 'before');
+
+        $sql = "UPDATE {config} SET value = 'a;b' WHERE name = 'unittestsqlsplit';\r\nSELECT 1";
+        set_config('sql', $sql, 'cleaner_custom_sql_pre');
+        $cleaner = new \cleaner_custom_sql_pre\clean(['run-pre-wash' => true, 'dryrun' => false, 'verbose' => false]);
+        $cleaner->execute();
+
+        $this->assertSame('a;b', $DB->get_field('config', 'value', ['name' => 'unittestsqlsplit']));
     }
 }

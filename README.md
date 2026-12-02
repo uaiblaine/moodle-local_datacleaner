@@ -1,23 +1,129 @@
-[![Build Status](https://github.com/catalyst/moodle-local_datacleaner/actions/workflows/ci.yml/badge.svg?branch=MOODLE_500_STABLE)](https://github.com/catalyst/moodle-local_datacleaner/actions/workflows/ci.yml?query=branch%3AMOODLE_500_STABLE)
+[![ci](https://github.com/uaiblaine/moodle-local_datacleaner/actions/workflows/ci.yml/badge.svg?branch=MOODLE_503_STABLE)](https://github.com/uaiblaine/moodle-local_datacleaner/actions/workflows/ci.yml?query=branch%3AMOODLE_503_STABLE)
 
 # DataCleaner Moodle Module
 
 Moodle DataCleaner is an anonymiser of your Moodle data.
 
-## Branches ##
+## This fork
 
-The following maps the plugin version to use depending on your Moodle version.
+This repository is a fork of
+[catalyst/moodle-local_datacleaner](https://github.com/catalyst/moodle-local_datacleaner) that supports
+**Moodle 5.3 only** (PHP 8.3+). Its default branch, `MOODLE_503_STABLE`, is upstream's `MOODLE_500_STABLE`
+with the changes listed in [FORK.md](FORK.md); bugs that are not specific to this fork belong upstream.
 
-| Moodle verion        | Branch            |
-|----------------------|-------------------|
-| Moodle 5.0 and above | MOODLE_500_STABLE |
-| Moodle 3.11 to 4.5   | MOODLE_311_STABLE |
+| Moodle version | Branch |
+|---|---|
+| Moodle 5.3 (this fork) | `MOODLE_503_STABLE` |
 
-The following maps the plugin version to use depending on your Totara version.
+**This plugin is destructive by design.** It deletes and scrambles personal data, courses, files and
+configuration on the site it runs on. It exists to wash a refreshed copy of production and must never
+run on the production site itself. Read "Safeguards" below before installing it.
 
-| Totara verion     | Branch             |
-| ----------------- | -------------------|
-| Totara 13         | TOTARA_13          |
+What an administrator needs to know before installing it:
+
+- **Tables.** The plugin and its 19 cleaner subplugins keep three tables:
+  - `cleaner_environment_matrix` (subplugin `cleaner_environment_matrix`): one row per environment, with
+    its name (`environment`) and its site URL (`wwwroot`), refreshed from the `local_envbar` environments.
+  - `cleaner_environment_matrixd`: one row per setting overridden for an environment: the environment
+    (`envid`; -1 stands for production), the config plugin name and config name, the value to set
+    (`value`) and whether the field is a text area. **The values are copies of site settings and may be
+    secrets** such as API keys and passwords. On the production site, production values of password
+    settings, of the admin presets "sensible settings" list, of settings whose name or value looks like
+    a secret and of settings forced in `config.php` are redacted; values entered for other environments
+    are stored as typed. **At the end of every wash the values of the other environments are deleted
+    from the washed copy** (all of them when no environment has the copy's URL), unless the "Keep the
+    other environments' values" option is on; the wash output never prints a value. Treat database
+    backups of production and copies of this table as sensitive.
+  - `cleaner_scheduled_tasks` (subplugin `cleaner_scheduled_tasks`): the scheduled tasks selected to be
+    disabled during a wash (the task's id and when the selection was saved).
+
+  The rest of the state is core configuration (the saved production URL `original_wwwroot` and the
+  settings below), the `schema` cache (the install.xml structure, cleared with the cache purge) and the
+  wash log `$CFG->dataroot/datacleaner/clean.log`.
+- **Capabilities.** None declared. Every page (the management page, each cleaner's settings page and the
+  environment matrix and scheduled-tasks forms) requires `moodle/site:config`, through the admin pages.
+- **Settings.** Under Site administration > Plugins > Local plugins > Data cleaner > General settings:
+  `local_datacleaner/original_wwwroot` (Production site URL, stored base64-encoded in the core config
+  `original_wwwroot` so a database-wide search and replace of the URL leaves it intact; every change is
+  logged in the config changes report; read-only when `config.php` pins it, see "Safeguards"),
+  `local_datacleaner/mismatch_threshold` (Mismatch threshold, a percentage) and
+  `local_datacleaner/enable_postwash` (Enable postwash). The environment matrix has an options page with
+  `cleaner_environment_matrix/keepotherenvironments` (Keep the other environments' values, off by
+  default). Each cleaner has its own settings page and an enabled flag (`cleaner_<name>/enabled`); a
+  cleaner whose flag is off does not run.
+- **Scheduled tasks.** `local_datacleaner\task\postwash` ("Data cleaner postwash task", 02:00 on
+  Sundays) re-runs the post-wash cleaners on a washed site. It ships **disabled**. A post-wash run from
+  the CLI enables it when `enable_postwash` is on; it disables itself after a run once that setting is
+  off. It runs the same safety checks as the CLI, and the cron cleaner keeps its own lock and run state
+  while it runs.
+- **Dependencies.** None required. `local_envbar` is an optional soft dependency: the environment matrix
+  and the per-environment SQL of the post-wash SQL cleaner list the environments it defines, and the
+  matrix page asks for it when it is missing (the matrix cleaner then applies nothing, without an error).
+  The URL replacement cleaner uses its production URL when available, and its production URL is one of
+  the safeguards below.
+- **Safeguards.** One rule, `\local_datacleaner\lib::get_unsafe_reasons()`, decides whether a site may
+  be washed. `cli/clean.php`, the environment matrix script and the post-wash task apply it, and
+  `clean::run_wash()`, which every one of them calls, applies it again before any cleaner runs. Washing is
+  refused when any of these holds:
+  1. no valid production site URL is known. It is saved on install; when it is missing, the management
+     page (`local/datacleaner/`) says so and offers a button, "Record this site as the production site",
+     that posts with the session key (a page view writes nothing). A stored value that is not the base64
+     of an http(s) URL (for example a plain URL written with `admin/cli/cfg.php`) counts as missing;
+  2. `$CFG->wwwroot` is the production site URL, the pinned one or the stored one. URLs are compared by
+     host and port only (letter case, a trailing dot, an international name in punycode and the default
+     ports 80 and 443 do not matter); the scheme, path and user information are ignored, so
+     `https://prod` and `https://prod/moodle` are the same site and in `https://prod@evil` the host is
+     `evil`. **A copy must live on another host** than production. While `config.php` pins another URL,
+     a stored URL equal to this site still refuses (also with `--force`): a `config.php` copied from a
+     staging site to production must not hide the witness production holds in its own database;
+  3. `$CFG->wwwroot` is the production URL of `local_envbar`, when it is installed;
+  4. `$CFG->local_datacleaner_allowexecution` is not set to a true value **in `config.php`** (a value kept
+     in the database does not count).
+
+  **Pinning the production URL.** `config.php` may set `$CFG->local_datacleaner_original_wwwroot` to the
+  production URL, as a plain URL. It then wins over the stored value, the setting becomes read-only, and
+  safeguard 2 compares against it. Pin it in the `config.php` of production and of every copy.
+
+  **Changing the stored URL.** The setting writes through one function that logs every change in the
+  config changes report and refuses, on a site that is production by the stored, pinned or `local_envbar`
+  URL, any value other than that site's own URL: an administrator of production can re-arm the safeguard
+  but never disarm it from the web. A copy whose stored URL is its own is corrected by pinning the URL in
+  `config.php`.
+
+  **`--force`** (of `cli/clean.php` and of the environment matrix script) skips only safeguards 1 and 2
+  for the URL stored in the database. A pinned URL, the `local_envbar` URL and the `config.php` flag are
+  always checked, so `--force` cannot wash a production site whose `config.php` does not set the flag.
+
+  **A refused run writes nothing.** When the rule gives any reason, the reasons are printed and no
+  `clean.log` line, config log row or `lastwash` setting is written.
+
+  **Dry runs** (`--dryrun`) write nothing: no `lastwash` setting, no `clean.log`, no config log row, and
+  the post-wash task is not enabled. On a site that fails the safeguards a dry run lists the cleaners
+  without running them.
+
+  **One wash at a time.** A wash holds a core lock (`local_datacleaner`, resource `wash`) for its whole
+  length, so a CLI wash and the post-wash task on another node never overlap; the second one is refused
+  (`error:washrunning`). The lock is released when a cleaner throws. A wash that was killed leaves its lock
+  until it expires, a week after it was taken; to clear it at once, empty the `owner` and `expires` columns
+  of the `lock_db` row whose `resourcekey` is `local_datacleaner_wash` (the database lock factory; with
+  another factory, clear the resource `local_datacleaner_wash` the way that factory does).
+
+  **Secrets are masked** where the plugin shows or logs a setting: by name (password, secret, token,
+  `pw`, `pwd`, `key` as a word or an ending, API, private, client and access keys, salt, credential) and by
+  shape (PEM blocks, JSON web tokens, an address carrying a password, long tokens). URLs printed by the
+  wash and the matrix warning never carry a user or password.
+
+  The scripts are command-line only (there is no web interface that washes). Never set the `config.php`
+  flag on a production site or on a stack shared with others.
+- **Personal data.** The plugin stores none (it declares a null privacy provider). It deletes and
+  scrambles personal data (users, grades, logs, completion, e-mail addresses, files) on the copy it
+  washes.
+- **Several web nodes.** The `config.php` flag is per node: set it only on the nodes of the washed
+  environment, and run the CLI on one node. The wash also deletes and replaces files under `$CFG->dataroot`
+  (orphaned, cached, temporary and backup files, placeholder files and the MUC configuration file), so
+  on a shared dataroot it affects every node, and the shared dataroot must belong to the copy, not to
+  production. The orphan scan deletes the files it finds that are absent from the copy's `{files}` table,
+  so the copy's `filedir` must never be shared with production.
 
 ## How it works
 
@@ -111,6 +217,15 @@ Enable the sub-plugin options to clean the corresponding data area.
 
 Enable this sub-plugin to clean core configuration settings.
 
+#### Cron cleaner:
+
+Enable this sub-plugin to clean duties relating to cron and scheduled tasks:
+
+* Clean metadata for scheduled tasks, including locks, fail delays and start times.
+* Clean the adhoc tasks queue.
+* Reschedule tasks.
+* Have a list of selected tasks that are run during a clean.
+
 #### Remove config:
 
 Enable this sub-plugin to clean configuration settings. This has its own Settings page.
@@ -159,12 +274,18 @@ Also this will allow you to configure following Moodle settings:
 
 This facilitates searching values in the {config} and {config_plugins} tables to allow setting those values. Useful for scrubbing API keys to prevent them calling home on a development environment.
 
-The data cleaner `Production Site URL` and the Environment bar `Production wwwroot` must both be set, and be the same.
+The data cleaner `Production site URL` and the Environment bar `Production wwwroot` must both be set, and be the same.
 If they are not, the matrix page displays a warning instead of the matrix, and the cleaner prints a warning.
 
-On the production site, the production values of secrets (password settings and the admin presets
-"sensible settings" list) and of settings forced in config.php are redacted. Production values cannot be
-edited via the matrix. Values for non-production environments are not redacted.
+On the production site, the production values of secrets (password settings, the admin presets
+"sensible settings" list, names or values that look like secrets) and of settings forced in config.php
+are redacted. Production values cannot be edited via the matrix. Values for non-production environments
+are not redacted on the page; the wash output never prints a value.
+
+At the end of every wash, the values saved for the other environments are deleted from the washed copy
+(all of them when no environment has the copy's URL), unless "Keep the other environments' values" is on
+in the matrix options. When the Environment bar has environments the matrix does not list yet, the matrix
+page offers a button to update them.
 
 A CLI script exists to run the Environment matrix cleaner as a standalone operation.
 
@@ -172,12 +293,11 @@ A CLI script exists to run the Environment matrix cleaner as a standalone operat
 sudo -u apache /usr/bin/php /<your_moodle_directory>/local/datacleaner/cleaner/environment_matrix/cli/matrix_replace.php --run
 ```
 
-Like the main CLI script, it will not run on the production site. The --force flag skips these safety checks.
+Like the main CLI script, it will not run on the production site, and it washes through the same
+`clean::run_wash()`. The --force flag skips only the check of the production URL stored in the database
+(see "Safeguards").
 
-An additional CLI flag has been implemented. --reset.
-
-This flag will purge all other saved environment configuration so that the new instance only has one set of environment data.
-Note that --force --reset on the production site will purge all saved environment configuration.
+The --reset flag deletes the values saved for the other environments even when the matrix keeps them.
 
 ## Running
 
@@ -199,3 +319,14 @@ Run the cli script with --help for more options:
 sudo -u apache /usr/bin/php /<your_moodle_directory>/local/datacleaner/cli/clean.php --help
 ```
 
+## Writing a cleaner
+
+A cleaner can do almost anything. But they broadly fit into a few categories:
+
+* A cleaner deletes data.
+* A cleaner transforms data, by inserting random data or randomizing the existing data.
+
+As a general rule for speed, all the data removal steps should be run first so we aren't wasting time
+transforming them only to be deleted later. Each cleaner has a sort order which reflects this order; a good
+rule of thumb is to use the `CONTEXT_` numbers, so `CONTEXT_SYSTEM` (10) cleaners run first, then
+`CONTEXT_USER` (30) and so on.

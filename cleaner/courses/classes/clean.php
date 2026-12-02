@@ -17,7 +17,7 @@
 namespace cleaner_courses;
 
 /**
- * Data cleaner class for courses.
+ * Data cleaner class for courses: deletes the courses selected by its settings.
  *
  * @package    cleaner_courses
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
@@ -25,25 +25,25 @@ namespace cleaner_courses;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the progress output of the wash.
      */
     const TASK = 'Removing old courses';
 
     /**
-     * Courses.
+     * Ids of the courses to delete, keyed by id, see {@see \local_datacleaner\clean::get_courses()}.
      *
      * @var array
      */
     protected static $courses = [];
 
     /**
-     * Constructor.
+     * Constructor; selects the courses from the cleaner's settings, and asks for the cascade deletes
+     * only when there is a course to delete.
      *
      * @param array $options Optional initialization options.
      */
     public function __construct($options = []) {
         parent::__construct($options);
-        // Get the settings, handling the case where new ones (dev) haven't been set yet.
         $config = get_config('cleaner_courses');
 
         $criteria = self::get_courses_criteria($config);
@@ -55,8 +55,9 @@ class clean extends \local_datacleaner\clean {
     /**
      * Delete a bunch of courses at once.
      *
-     * delete_course is far too slow. This plugin gets around this by using the XML schema
-     * info to set up cascade deletion, use it to delete the affected courses and then revert the schema changes.
+     * Deletes the course rows only, which is much faster than delete_course(): the rest goes through the
+     * ON DELETE CASCADE foreign keys {@see \local_datacleaner\schema_add_cascade_delete} adds for the wash.
+     * No events, plugin callbacks or file deletion run.
      *
      * @param array<int,int> $courses Associative array of course IDs to delete, keyed by course ID.
      * @return void
@@ -75,6 +76,7 @@ class clean extends \local_datacleaner\clean {
     /**
      * Delete course contexts that are left dangling after deleting courses.
      *
+     * The cascade does not reach them: no field of {context} is named after the course table.
      */
     public static function delete_dangling_course_contexts() {
         global $DB;

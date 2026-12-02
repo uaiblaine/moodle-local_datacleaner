@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Upgrade script for cleaner_users_upgrade.
+ * Upgrade steps for cleaner_users.
  *
  * @package    cleaner_users
  * @copyright  2021 Kevin Pham <kevinpham@catalyst-au.net>
@@ -23,7 +23,7 @@
  */
 
 /**
- * Upgrade script for cleaner_users_upgrade.
+ * Upgrade cleaner_users.
  *
  * @param int $oldversion The currently installed version.
  * @return bool True on success.
@@ -32,7 +32,7 @@ function xmldb_cleaner_users_upgrade($oldversion) {
     global $DB;
 
     if ($oldversion < 2021120100) {
-        // Standardise user clean passwords on update.
+        // Accounts cleaned by earlier versions get the password marker the cleaner now sets.
         $sqllike = $DB->sql_like('email', ':email', false, false);
         $params = [
             'email' => '%cleaned@datacleaner.example%',

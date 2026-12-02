@@ -59,23 +59,28 @@ class clean extends \local_datacleaner\clean {
 
         $wherearray = [];
         $params = [];
+        // The same context condition limits the count below and the UPDATE of each mimetype.
+        $updatecontextsql = '';
+        $updatecontextparams = [];
         if ($allcontextlevels == false) {
             if (empty($contextlevels)) {
-                // They don't want to delete anything. This shouldn't happen as we default to USER.
-                // This is here just in case the logic above changes.
-                printf("\n\r " . get_string('checkcontextsettings', 'cleaner_sitedata') . "\n");
+                // Unreachable while $contextlevels defaults to [CONTEXT_USER]; kept as a guard.
+                printf("%s\n", get_string('checkcontextsettings', 'cleaner_sitedata'));
                 $wherearray[] = '1 = 2';
             } else {
                 // Replace specific context levels.
-                $wherearray[] = "c.contextlevel IN (" . implode(',', array_fill(0, count($contextlevels), '?')) . ")";
+                $levelsin = implode(',', array_fill(0, count($contextlevels), '?'));
+                $wherearray[] = "c.contextlevel IN ($levelsin)";
                 $params = array_merge($params, $contextlevels);
+                $updatecontextsql = " AND contextid IN (SELECT id FROM {context} WHERE contextlevel IN ($levelsin))";
+                $updatecontextparams = $contextlevels;
             }
         }
 
         if ($allfiletypes == false) {
             if (empty($filetypes)) {
                 // No file types selected!
-                printf("\n\r " . get_string('checkfiletypesettings', 'cleaner_sitedata') . "\n");
+                printf("%s\n", get_string('checkfiletypesettings', 'cleaner_sitedata'));
                 $wherearray[] = '1 = 2';
             } else {
                 // Replace specific file types.
@@ -110,18 +115,17 @@ class clean extends \local_datacleaner\clean {
                     $info->extensions = $extensions;
                     $info->placeholderfilename = $placeholderfilename;
                     if ($mimetype != $newmimetype) {
-                        printf("\n\r " . get_string('wouldreplaceunknowntype', 'cleaner_sitedata', $info) . "\n");
+                        printf("%s\n", get_string('wouldreplaceunknowntype', 'cleaner_sitedata', $info));
                     } else {
-                        printf("\n\r " . get_string('wouldreplace', 'cleaner_sitedata', $info) . "\n");
+                        printf("%s\n", get_string('wouldreplace', 'cleaner_sitedata', $info));
                     }
                 }
             } else {
-                printf("\n\r " . get_string('nothingtoupdate', 'cleaner_sitedata') . "\n");
+                printf("%s\n", get_string('nothingtoupdate', 'cleaner_sitedata'));
             }
         } else {
             if ($count > 0) {
                 self::new_task($count);
-                // Instantiate once - i.e. not inside the foreach loop.
                 $fs = get_file_storage();
 
                 foreach ($results as $result) {
@@ -139,19 +143,19 @@ class clean extends \local_datacleaner\clean {
                     $info->placeholderfilename = $placeholderfilename;
                     $info->extensions = $extensions;
                     if ($mimetype != $newmimetype) {
-                        printf("\n\n\r " . get_string('willreplaceunknowntype', 'cleaner_sitedata', $info) . "\n");
+                        printf("%s\n", get_string('willreplaceunknowntype', 'cleaner_sitedata', $info));
                     } else {
-                        printf("\n\n\r " . get_string('willreplace', 'cleaner_sitedata', $info) . "\n");
+                        printf("%s\n", get_string('willreplace', 'cleaner_sitedata', $info));
                     }
 
-                    // Copy the placeholder file to sitedata.
+                    // Add the placeholder to the file pool once per mimetype; every matching record
+                    // then shares its contenthash.
                     $source = $CFG->dirroot . '/local/datacleaner/cleaner/sitedata/fixtures/' . $placeholderfilename;
 
                     try {
-                        // Copy the file to sitedata.
                         [$contenthash, $filesize, $newfile] = $fs->add_file_to_pool($source);
                     } catch (\Exception $e) {
-                        printf("\r " . get_string('filecopyerror', 'cleaner_sitedata') . "\n");
+                        printf("%s\n", get_string('filecopyerror', 'cleaner_sitedata'));
                         self::next_step();
                         continue;
                     }
@@ -169,18 +173,19 @@ class clean extends \local_datacleaner\clean {
                                 referencefileid = null,
                                 author = null,
                                 source = null
-                            WHERE mimetype = ?";
+                            WHERE mimetype = ?{$updatecontextsql}";
                     $params = [];
                     $params[] = $contenthash;
                     $params[] = $filesize;
                     $params[] = $newmimetype;
                     $params[] = $status;
                     $params[] = $mimetype;
+                    $params = array_merge($params, $updatecontextparams);
                     $DB->execute($sql, $params);
                     self::next_step();
                 }
             } else {
-                printf("\n\r " . get_string('nothingtoupdate', 'cleaner_sitedata') . "\n");
+                printf("%s\n", get_string('nothingtoupdate', 'cleaner_sitedata'));
             }
         }
 

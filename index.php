@@ -15,8 +15,10 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
+ * Admin page listing the cleaner subplugins, to enable, disable, configure or uninstall each one.
  *
- * Datacleaner index file, used to display the admin page for datacleaner.
+ * A page view writes nothing. When no valid production URL is saved, the page says so and offers a button
+ * that records this site's URL, a POST with the session key.
  *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
@@ -29,30 +31,38 @@ require_once($CFG->libdir . '/tablelib.php');
 
 admin_externalpage_setup('local_datacleaner');
 
-// Save the wwwroot for checking from the CLI that we're not in prod.
-if (!isset($CFG->original_wwwroot)) {
-    $originalwwwroot = base64_encode($CFG->wwwroot);
-    set_config('original_wwwroot', $originalwwwroot);
-}
-
-// Allows the admin to configure subplugins (enable/disable, configure).
-
+$recordproduction = optional_param('recordproduction', 0, PARAM_BOOL);
 $hide     = optional_param('hide', '', PARAM_ALPHAEXT);
 $show     = optional_param('show', '', PARAM_ALPHAEXT);
 
-// Print headings.
+// Every action on this page is a POST from one of its buttons, with the session key. A GET is refused even
+// with a valid sesskey, which a link, a log or a referrer can leak.
+if ($recordproduction || $hide !== '' || $show !== '') {
+    if (!data_submitted()) {
+        throw new \moodle_exception('invalidrequest', 'error');
+    }
+    require_sesskey();
+}
+
+// Record this site's URL as the production URL (from the button below). Saving this site's own URL only
+// arms the safeguard, see lib::set_original_wwwroot().
+if ($recordproduction) {
+    $error = \local_datacleaner\lib::set_original_wwwroot($CFG->wwwroot);
+    redirect(
+        new moodle_url('/local/datacleaner/index.php'),
+        $error === '' ? get_string('productionrecorded', 'local_datacleaner') : $error,
+        null,
+        $error === '' ? \core\output\notification::NOTIFY_SUCCESS : \core\output\notification::NOTIFY_ERROR
+    );
+}
 
 $strmanage = get_string('info');
-$strversion = get_string('version');
-$strenabledisable = get_string('enabledisable', 'local_datacleaner');
 $strenable = get_string('enable', 'local_datacleaner');
 $strdisable = get_string('disable', 'local_datacleaner');
 $strsettings = get_string('settings');
-$strname = get_string('name');
 
-// If data submitted, then process and store.
-
-if ((!empty($hide) || !empty($show)) && confirm_sesskey()) {
+// Enable or disable one cleaner from the buttons in the table below (checked above).
+if ($hide !== '' || $show !== '') {
     $plugins = core_plugin_manager::instance()->get_plugins_of_type('cleaner');
     $pluginname = empty($hide) ? $show : $hide;
     $state = empty($hide);
@@ -67,7 +77,14 @@ if ((!empty($hide) || !empty($show)) && confirm_sesskey()) {
 echo $OUTPUT->header();
 echo $OUTPUT->heading($strmanage);
 
-// Main display starts here.
+// No valid production URL is saved or pinned: say so, and let an administrator of the production site record it.
+if (!\local_datacleaner\lib::is_original_wwwroot_set() && !\local_datacleaner\lib::is_original_wwwroot_pinned()) {
+    echo $OUTPUT->notification(get_string('norecordedproduction', 'local_datacleaner'), 'warning');
+    echo $OUTPUT->single_button(
+        new moodle_url('/local/datacleaner/index.php', ['recordproduction' => 1]),
+        get_string('recordproduction', 'local_datacleaner')
+    );
+}
 
 $plugins = \local_datacleaner\plugininfo\cleaner::get_plugins_by_sortorder();
 
@@ -96,12 +113,16 @@ $colcount = count($table->head);
 $currentstage = null;
 
 foreach ($plugins as $plugin) {
-    $stage = $plugin->sortorder >= 200 ? 'postwash' : 'prewash';
+    $ispostwash = $plugin->sortorder >= \local_datacleaner\clean::POSTWASH_SORTORDER;
+    $stage = $ispostwash ? 'postwash' : 'prewash';
 
     if ($stage !== $currentstage) {
         $currentstage = $stage;
+        $stagename = $ispostwash
+            ? get_string('stagepostwash', 'local_datacleaner')
+            : get_string('stageprewash', 'local_datacleaner');
         $headingrow = new html_table_row();
-        $headingcell = new html_table_cell(html_writer::tag('strong', get_string('stage' . $stage, 'local_datacleaner')));
+        $headingcell = new html_table_cell(html_writer::tag('strong', $stagename));
         $headingcell->colspan = $colcount;
         $headingrow->cells = [$headingcell];
         $headingrow->attributes['class'] = 'table-active';
@@ -113,14 +134,13 @@ foreach ($plugins as $plugin) {
         $settings = html_writer::link($settings, $strsettings);
     }
 
+    // A POST form per row: the sesskey travels in the request body, never in a link.
     $class = '';
     if ($plugin->enabled()) {
-        $visible = '<a href="index.php?hide=' . $plugin->name . '&amp;sesskey=' . sesskey() . '" title="' . $strdisable . '">' .
-            $OUTPUT->pix_icon('t/hide', $strdisable) . '</a>';
-        $class = $plugin->sortorder >= 200 ? 'bg-secondary' : 'bg-warning';
+        $visible = $OUTPUT->single_button(new moodle_url('/local/datacleaner/index.php', ['hide' => $plugin->name]), $strdisable);
+        $class = $ispostwash ? 'bg-secondary' : 'bg-warning';
     } else {
-        $visible = '<a href="index.php?show=' . $plugin->name . '&amp;sesskey=' . sesskey() . '" title="' . $strenable . '">' .
-            $OUTPUT->pix_icon('t/show', $strenable, 'moodle', ['class' => 'dimmed_text']) . '</a>';
+        $visible = $OUTPUT->single_button(new moodle_url('/local/datacleaner/index.php', ['show' => $plugin->name]), $strenable);
         $class = 'dimmed_text';
     }
 

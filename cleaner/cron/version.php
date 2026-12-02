@@ -23,11 +23,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026081800;
-$plugin->release   = 2026081800;
+$plugin->version   = 2026081801;
+$plugin->release   = '2026081801';
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->requires  = 2011120500; // Moodle 2.2 release and upwards.
+$plugin->requires  = 2026100500;
+$plugin->supported = [503, 503];
 $plugin->component = 'cleaner_cron';
 $plugin->sortorder = 400;

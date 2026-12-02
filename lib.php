@@ -24,11 +24,12 @@
  */
 
 /**
- * This function should be called instead of core_course_external::get_categories().
+ * Returns every course category, as arrays sorted by path, cached for the request.
  *
- * See Issue #2.
+ * Use this instead of core_course_external::get_categories() in settings.php: the external function calls
+ * {@see \core_external\external_api::validate_context()}, which resets $PAGE's theme and output.
  *
- * @return array Categories.
+ * @return array Category records cast to arrays, parents before their children.
  */
 function local_datacleaner_get_categories() {
     global $DB;
@@ -53,7 +54,7 @@ function local_datacleaner_get_categories() {
 }
 
 /**
- * Function used to handle mtrace into datacleaner logs
+ * The mtrace() wrapper cli/clean.php installs ($CFG->mtrace_wrapper): echoes the message and appends it to the datacleaner log.
  *
  * @param string $message Message to output
  * @param string $eol End of line character

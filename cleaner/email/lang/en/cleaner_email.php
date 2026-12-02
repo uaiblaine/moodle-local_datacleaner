@@ -23,14 +23,14 @@
  */
 
 $string['divertallemailsexcept'] = 'Divert all emails except';
-$string['divertallemailsexceptdesc'] = 'Set this value to $CFG->divertallemailsexcept';
+$string['divertallemailsexcept_desc'] = 'Set this value to $CFG->divertallemailsexcept';
 $string['divertallemailsto'] = 'Divert all emails to';
-$string['divertallemailstodesc'] = 'Set this value to $CFG->divertallemailsto';
+$string['divertallemailsto_desc'] = 'Set this value to $CFG->divertallemailsto';
 $string['emailsuffix'] = 'Suffix append';
-$string['emailsuffixdesc'] = 'Append a suffix to all user addresses';
+$string['emailsuffix_desc'] = 'Append a suffix to all user addresses';
 $string['emailsuffixignore'] = 'Suffix ignore';
-$string['emailsuffixignoredesc'] = 'Do not append the suffix to these addresses. This is a regular expression, do not include the slashes.';
+$string['emailsuffixignore_desc'] = 'Do not append the suffix to these addresses. This is a regular expression, do not include the slashes.';
 $string['noemailever'] = 'No email ever';
-$string['noemaileverdesc'] = 'Enable the setting $CFG->noemailever';
+$string['noemailever_desc'] = 'Enable the setting $CFG->noemailever';
 $string['pluginname'] = 'Cleanup email';
 $string['privacy:metadata'] = 'The cleaner email plugin does not store any personal data.';

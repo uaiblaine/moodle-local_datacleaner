@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_users/keepsiteadmins',
         new lang_string('keepsiteadmins', 'cleaner_users'),
-        new lang_string('keepsiteadminsdesc', 'cleaner_users'),
+        new lang_string('keepsiteadmins_desc', 'cleaner_users'),
         1
     )
 );
@@ -41,7 +41,7 @@ $settings->add(
     new admin_setting_configtextarea(
         'cleaner_users/keepusernames',
         new lang_string('keepusernames', 'cleaner_users'),
-        new lang_string('keepusernamesdesc', 'cleaner_users'),
+        new lang_string('keepusernames_desc', 'cleaner_users'),
         '',
         PARAM_RAW
     )

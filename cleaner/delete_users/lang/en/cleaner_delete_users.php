@@ -23,10 +23,10 @@
  */
 
 $string['keepsiteadmins'] = 'Keep site admins';
-$string['keepsiteadminsdesc'] = 'Tick to retain site administrator accounts.';
+$string['keepsiteadmins_desc'] = 'Tick to retain site administrator accounts.';
 $string['keepusernames'] = 'Non site administrator usernames';
-$string['keepusernamesdesc'] = 'A comma separated list of non site administrator usernames that should be retained.';
+$string['keepusernames_desc'] = 'A comma separated list of non site administrator usernames that should be retained.';
 $string['minimumage'] = 'Minimum age';
-$string['minimumagedesc'] = 'Keep users who logged in within the last <i>n</i> days.';
+$string['minimumage_desc'] = 'Keep users who logged in within the last <i>n</i> days.';
 $string['pluginname'] = 'Delete users';
 $string['privacy:metadata'] = 'The cleaner delete users plugin does not store any personal data.';

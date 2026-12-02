@@ -37,12 +37,11 @@ class clean extends \local_datacleaner\clean {
     /**
      * Execute the cleaning process.
      *
-     * Removes every trace of running and queued tasks that was carried over
-     * from the source environment. This deliberately does NOT use
-     * \core\task\manager::cleanup_metadata(): that function is a conservative
-     * orphan-reaper for live sites. It skips tasks started within the last hour
-     * and only acts on tasks whose lock it can acquire, so on a freshly cloned
-     * database it leaves behind exactly the running-task state we want gone.
+     * Removes every trace of running and queued tasks carried over from the
+     * source environment. It does not use {@see \core\task\manager::cleanup_metadata()}:
+     * that method skips tasks started within the last hour and tasks whose lock it
+     * cannot acquire, so on a freshly cloned database it leaves the running-task
+     * state behind.
      */
     public static function execute() {
         $config = get_config('cleaner_cron');
@@ -70,9 +69,13 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Clean metadata from scheduled tasks.
+     * Clear running-task state: scheduled task run metadata and fail delays, the ad-hoc queue and the cron lock rows.
      *
-     * @param object $config
+     * When the wash runs inside a scheduled task (the post-wash task passes its class name as the
+     * 'runningtask' option), that task's own task_scheduled row and its cron lock row are kept: deleting the
+     * lock of the running task would let a cron on another node start it again while it runs.
+     *
+     * @param object $config Plugin config; nothing happens unless deletemetadata is set.
      */
     public static function clean_metadata(object $config) {
         if (empty($config->deletemetadata)) {
@@ -81,37 +84,47 @@ class clean extends \local_datacleaner\clean {
 
         self::debug('Removing all traces of running and queued tasks.');
 
-        // Unconditionally scrub running-task metadata and fail delays from
-        // scheduled tasks. No one-hour guard and no per-task lock dependency.
-        self::execute_sql('
+        // The running task's class name is bound, never written into the SQL: MySQL and MariaDB
+        // read the backslashes of a class name inside a quoted literal as escapes.
+        $running = self::$options['runningtask'] ?? '';
+        if (!is_string($running)) {
+            $running = '';
+        }
+        $keeptask = $running === '' ? '' : ' WHERE classname <> ?';
+        $taskparams = $running === '' ? [] : [$running];
+
+        // Unlike the core cleanup method, there is no one-hour guard and no task lock here: see execute().
+        self::execute_bound("
             UPDATE {task_scheduled}
                SET timestarted = NULL,
                    hostname = NULL,
                    pid = NULL,
-                   faildelay = 0
-        ');
+                   faildelay = 0{$keeptask}
+        ", $taskparams);
 
         // Drop the entire ad-hoc queue: running, queued and failed alike.
         self::execute_sql("DELETE FROM {task_adhoc}");
 
-        // Purge lock rows carried over from the source environment so a stale
-        // lock can never block a task from starting (or block the reaper) here.
-        // Harmless no-op for sites using a non-DB lock factory.
-        self::execute_sql("DELETE FROM {lock_db} where resourcekey like 'cron_%'");
+        // Purge the cron lock rows carried over from the source database (task locks and
+        // the global 'cron_core_cron'), so a stale lock cannot block a task here. Only the
+        // DB lock factory stores locks in lock_db; with any other factory this deletes nothing.
+        // The wash lock (local_datacleaner_wash) does not start with cron_ and is never touched.
+        $keeplock = $running === '' ? '' : ' AND resourcekey <> ?';
+        $lockparams = $running === '' ? ['cron_%'] : ['cron_%', 'cron_' . $running];
+        self::execute_bound("DELETE FROM {lock_db} WHERE resourcekey LIKE ?{$keeplock}", $lockparams);
     }
 
     /**
-     * Run the scheduled tasks that are selected in the configuration.
+     * Apply the configured task action (run now, or run on the next cron) to the selected scheduled tasks.
      *
-     * @param object $config
+     * @param object $config Plugin config: taskaction and scheduledtasks (comma-separated class names).
      */
     public static function run_tasks(object $config) {
         $dryrun = (bool) self::$options['dryrun'];
         $verbose = (bool) self::$options['verbose'];
         $time = \core\di::get(\core\clock::class)->time();
 
-        // Apply the configured action to the selected scheduled tasks. This runs
-        // after the reset above so a "run on next cron" choice is not overwritten.
+        // Called by execute() after the reschedule, so a "run on next cron" choice is not overwritten.
         $taskaction = $config->taskaction ?? self::TASKACTION_NONE;
         $selected = array_filter(explode(',', $config->scheduledtasks ?? ''));
 
@@ -146,7 +159,9 @@ class clean extends \local_datacleaner\clean {
     /**
      * Set a scheduled task's next run time without changing its failure delay.
      *
-     * The equivalent task manager method is only available from Moodle 5.3.
+     * Unlike {@see \core\task\manager::set_scheduled_task_nextruntime()} (Moodle 5.3+), this takes no
+     * task lock and also updates a task whose timestarted is set, such as one carried over from the
+     * source database when metadata cleaning is off.
      *
      * @param \core\task\scheduled_task $task Task to modify.
      * @param int $nextruntime Timestamp of the next run.
@@ -165,12 +180,10 @@ class clean extends \local_datacleaner\clean {
     /**
      * Run a scheduled task through the full cron machinery.
      *
-     * This is an alternative to calling $task->execute() directly (as the
-     * TASKACTION_IMMEDIATE branch of execute() currently does). Unlike the bare
-     * call, this acquires the task lock, captures the task's log output, and
-     * records success or failure — including setting the fail delay on failure —
-     * exactly as a normal cron run would, by delegating to
-     * \core\cron::run_inner_scheduled_task().
+     * Unlike calling the task's own execute method, this acquires the task lock, captures the
+     * task's log output and records success or failure (setting the fail delay on
+     * failure) as a normal cron run does, by delegating to
+     * {@see \core\cron::run_inner_scheduled_task()}.
      *
      * @param \core\task\scheduled_task $task The task to run.
      * @return bool True if the task ran, false if its lock could not be acquired.

@@ -24,7 +24,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 
@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_email/noemailever',
         new lang_string('noemailever', 'cleaner_email'),
-        new lang_string('noemaileverdesc', 'cleaner_email'),
+        new lang_string('noemailever_desc', 'cleaner_email'),
         0
     )
 );
@@ -41,7 +41,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/divertallemailsto',
         new lang_string('divertallemailsto', 'cleaner_email'),
-        new lang_string('divertallemailstodesc', 'cleaner_email'),
+        new lang_string('divertallemailsto_desc', 'cleaner_email'),
         ''
     )
 );
@@ -50,31 +50,28 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/divertallemailsexcept',
         new lang_string('divertallemailsexcept', 'cleaner_email'),
-        new lang_string('divertallemailsexceptdesc', 'cleaner_email'),
+        new lang_string('divertallemailsexcept_desc', 'cleaner_email'),
         ''
     )
 );
 
-// This is a suffix added to the end of email address.
-// It can include dots, and may need to support UTF-8 characters.
-// Therefore it's parameter type is PARAM_RAW.
+// The type stays PARAM_RAW because the suffix may contain dots and UTF-8 characters.
 $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffix',
         new lang_string('emailsuffix', 'cleaner_email'),
-        new lang_string('emailsuffixdesc', 'cleaner_email'),
+        new lang_string('emailsuffix_desc', 'cleaner_email'),
         '.invalid'
     )
 );
 
-// This is a regualr expression that defines email addresses to NOT add the above suffix to.
-// It may also need to support UTF-8 characters.
-// Therefore it's parameter type is PARAM_RAW.
+// A regular expression for the addresses that keep their value. The type stays PARAM_RAW so its
+// syntax and UTF-8 characters are kept.
 $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffixignore',
         new lang_string('emailsuffixignore', 'cleaner_email'),
-        new lang_string('emailsuffixignoredesc', 'cleaner_email'),
+        new lang_string('emailsuffixignore_desc', 'cleaner_email'),
         '',
     )
 );

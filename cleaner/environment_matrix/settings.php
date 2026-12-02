@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings for Environment matrix.
+ * Registers the environment matrix admin page.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -24,9 +24,10 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+// The matrix itself has its own admin page, added below; the options page holds the wash behaviour.
 $settings = null;
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 
@@ -39,3 +40,22 @@ $externalpage = new admin_externalpage(
 );
 
 $ADMIN->add('datacleaner', $externalpage);
+
+// Its own name: the section name the plugin type would use is the matrix page's.
+$settings = new admin_settingpage(
+    'cleaner_environment_matrix_options',
+    new lang_string('optionspage', 'cleaner_environment_matrix'),
+    'moodle/site:config',
+    !$plugininfo->enabled()
+);
+
+if ($ADMIN->fulltree) {
+    $settings->add(
+        new admin_setting_configcheckbox(
+            'cleaner_environment_matrix/keepotherenvironments',
+            new lang_string('keepotherenvironments', 'cleaner_environment_matrix'),
+            new lang_string('keepotherenvironments_desc', 'cleaner_environment_matrix'),
+            0
+        )
+    );
+}

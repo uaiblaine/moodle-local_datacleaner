@@ -22,11 +22,11 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026010126;
-$plugin->release   = 2026010126;
+$plugin->version   = 2026120101;
+$plugin->release   = '2026010126+uai.1';
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->requires  = 2025041400; // Moodle 5.0 release and upwards.
-$plugin->supported = [500, 503];
+$plugin->requires  = 2026100500;
+$plugin->supported = [503, 503];
 $plugin->component = 'local_datacleaner';

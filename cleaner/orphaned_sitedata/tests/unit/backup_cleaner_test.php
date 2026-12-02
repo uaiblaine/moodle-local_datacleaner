@@ -89,7 +89,29 @@ final class backup_cleaner_test extends orphaned_sitedata_testcase {
     }
 
     /**
-     * Creates a backup test file in the backup filearea.
+     * A backup record whose stored file cannot be loaded is reported and skipped; the others are deleted.
+     */
+    public function test_it_reports_a_missing_file_and_continues(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+        $broken = $this->create_backup_file('test_broken.backup');
+        $good = $this->create_backup_file('test_good.backup');
+
+        // The record no longer matches its path hash, so the file storage cannot load it.
+        $DB->set_field('files', 'pathnamehash', sha1('broken'), ['id' => $broken->get_id()]);
+
+        $output = $this->execute(new backup_cleaner(false));
+
+        $this->assertStringContainsString(
+            get_string('backupfilemissing', 'cleaner_orphaned_sitedata', $broken->get_id()),
+            $output
+        );
+        // Control: the next record was still deleted.
+        $this->assertFalse($DB->record_exists('files', ['id' => $good->get_id()]));
+    }
+
+    /**
+     * Creates a test file in the 'backup' component, the files backup_cleaner deletes.
      *
      * @param string $filename The filename to create.
      * @return stored_file The created file object.

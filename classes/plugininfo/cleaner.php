@@ -18,7 +18,6 @@ namespace local_datacleaner\plugininfo;
 
 use core\plugininfo\base;
 
-
 /**
  * Cleaner plugin info class.
  *
@@ -37,9 +36,11 @@ class cleaner extends base {
     }
 
     /**
-     * Get enabled plugins, sorted by sortorder
+     * Get every installed cleaner, enabled or not, sorted by the sortorder its version.php declares.
      *
-     * @return array Enabled plugins, sorted by sortorder
+     * Cleaners at or above {@see \local_datacleaner\clean::POSTWASH_SORTORDER} run in the post-wash.
+     *
+     * @return array Plugins, sorted by sortorder
      */
     public static function get_plugins_by_sortorder() {
 
@@ -67,7 +68,6 @@ class cleaner extends base {
 
         $plugins = self::get_plugins_by_sortorder();
 
-        // Filter only enabled ones.
         $plugins = array_filter($plugins, function ($plugin) {
             return $plugin->enabled();
         });
@@ -93,7 +93,10 @@ class cleaner extends base {
 
     /**
      * Include the settings.php file from sub plugins if they provide it.
-     * This is a copy of very similar implementations from various other subplugin areas.
+     *
+     * The page gets an 'enabled' checkbox appended and is hidden from the admin tree while the cleaner is
+     * disabled; settings.php may set $settings to null to add no page.
+     *
      * @param \part_of_admin_tree $adminroot Admin settings root.
      * @param string $parentnodename Parent admin node name.
      * @param bool $hassiteconfig Whether user can configure site.
@@ -146,9 +149,9 @@ class cleaner extends base {
     }
 
     /**
-     * Get the settings section url.
+     * Get the settings section url, from cleaner_<name>\clean::get_settings_section_url().
      *
-     * @return null|\moodle_url the settings section name.
+     * @return null|\moodle_url The settings page URL, or null when the cleaner has no settings.php.
      */
     public function get_settings_section_url() {
         $sectionname = $this->get_settings_section_name();

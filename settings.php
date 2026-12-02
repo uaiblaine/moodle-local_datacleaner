@@ -15,16 +15,16 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Add page to admin menu.
+ * Admin tree: the Data cleaner category with its management page, general settings and each cleaner's settings.
  *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 
@@ -46,7 +46,7 @@ $general->add(
     new \local_datacleaner\admin_setting_configencodedtext(
         'local_datacleaner/original_wwwroot',
         new lang_string('original_wwwroot', 'local_datacleaner'),
-        new lang_string('original_wwwrootdesc', 'local_datacleaner'),
+        new lang_string('original_wwwroot_desc', 'local_datacleaner'),
         $CFG->wwwroot,
         PARAM_URL
     )
@@ -56,7 +56,7 @@ $general->add(
     new admin_setting_configtext(
         'local_datacleaner/mismatch_threshold',
         new lang_string('mismatch_threshold', 'local_datacleaner'),
-        new lang_string('mismatch_thresholddesc', 'local_datacleaner'),
+        new lang_string('mismatch_threshold_desc', 'local_datacleaner'),
         '5',
         PARAM_INT
     )
@@ -66,7 +66,7 @@ $general->add(
     new admin_setting_configcheckbox(
         'local_datacleaner/enable_postwash',
         new lang_string('enable_postwash', 'local_datacleaner'),
-        new lang_string('enable_postwashdesc', 'local_datacleaner'),
+        new lang_string('enable_postwash_desc', 'local_datacleaner'),
         0
     )
 );
@@ -77,6 +77,5 @@ require_once(__DIR__ . '/classes/admin_setting_sql_textarea.php');
 
 $plugins = \local_datacleaner\plugininfo\cleaner::get_plugins_by_sortorder();
 foreach ($plugins as $plugin) {
-    $pagename = 'cleaner_' . $plugin->name . '_settings';
     $plugin->load_settings($ADMIN, 'datacleaner', $hassiteconfig);
 }

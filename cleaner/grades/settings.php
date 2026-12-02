@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_grades/deleteall',
         new lang_string('deleteall', 'cleaner_grades'),
-        new lang_string('deletealldesc', 'cleaner_grades'),
+        new lang_string('deleteall_desc', 'cleaner_grades'),
         1
     )
 );

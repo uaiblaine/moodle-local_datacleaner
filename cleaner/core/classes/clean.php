@@ -17,7 +17,9 @@
 namespace cleaner_core;
 
 /**
- * Data cleaner class for core.
+ * Data cleaner class for core: empties a fixed list of core tables (sessions, events, adhoc tasks,
+ * messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*) and can empty the MUC configuration
+ * directory ($CFG->dataroot/muc).
  *
  * @package    cleaner_core
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -25,22 +27,23 @@ namespace cleaner_core;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the progress output of the wash.
      */
     const TASK = 'Cleaning core tables';
 
     /**
      * Execute the cleaning process.
+     *
+     * Only tables from $DB->get_tables() are considered, so a listed name the site does not have
+     * (e.g. message_working) is skipped.
      */
     public static function execute() {
         global $DB, $CFG;
 
-        // Get the settings.
         $config = get_config('cleaner_core');
 
         $deletemucfile = isset($config->deletemucfile) && $config->deletemucfile == 1 ? true : false;
 
-        // Set the default directories.
         $mucdirectory = $CFG->dataroot . '/muc';
 
         $tables = $DB->get_tables();
@@ -74,28 +77,28 @@ class clean extends \local_datacleaner\clean {
         sort($tablelist);
 
         if (self::$options['dryrun']) {
-            // This always gets run.
-            printf("\n\r " . get_string('wouldtruncatetables', 'cleaner_core', count($tablelist)) . "\n");
+            // Printed regardless of the verbose option.
+            printf("%s\n", get_string('wouldtruncatetables', 'cleaner_core', count($tablelist)));
             foreach ($tablelist as $table) {
                 printf("\r   - %s\n", $table);
             }
 
             if ($deletemucfile) {
                 // There's only one file here.
-                printf("\n\r " . get_string('woulddeletemuc', 'cleaner_core') . "\n");
+                printf("%s\n", get_string('woulddeletemuc', 'cleaner_core'));
             }
         } else {
-            // This always gets run.
-            printf("\n\r " . get_string('willtruncatetables', 'cleaner_core', count($tablelist)) . "\n");
+            // Printed regardless of the verbose option.
+            printf("%s\n", get_string('willtruncatetables', 'cleaner_core', count($tablelist)));
             foreach ($tablelist as $table) {
                 printf("\r   - %s\n", $table);
                 $DB->delete_records($table);
             }
 
             if ($deletemucfile) {
-                printf("\n\r " . get_string('willdeletemuc', 'cleaner_core') . "\n");
+                printf("%s\n", get_string('willdeletemuc', 'cleaner_core'));
                 if (!remove_dir($mucdirectory, true)) {
-                    printf("\r " . get_string('errordeletingdir', 'local_datacleaner', $mucdirectory) . "\n");
+                    printf("%s\n", get_string('errordeletingdir', 'local_datacleaner', $mucdirectory));
                 }
             }
         }

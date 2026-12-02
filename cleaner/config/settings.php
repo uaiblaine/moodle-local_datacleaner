@@ -22,16 +22,14 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use cleaner_config\clean;
-
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if ($ADMIN->fulltree) {
     $settings->add(
         new admin_setting_configtextarea(
             'cleaner_config/names',
             new lang_string('names', 'cleaner_config'),
-            new lang_string('namesdesc', 'cleaner_config'),
+            new lang_string('names_desc', 'cleaner_config'),
             "siteidentifier\n%salt%",
             PARAM_RAW,
             60,
@@ -39,44 +37,24 @@ if ($ADMIN->fulltree) {
         )
     );
 
-    $table = new html_table();
-    $table->data = [];
-    $table->head = [
-        get_string('plugin'),
-        get_string('name', 'cleaner_config'),
-        get_string('value', 'cleaner_config'),
-    ];
-
-    $configclean = new clean();
-    [$where, $params] = $configclean::get_where();
-
-    if ($where) {
-        $itemstoremove = $DB->get_records_sql("SELECT *
-                                                 FROM {config}
-                                                WHERE $where
-                                             ORDER BY name ", $params);
-        foreach ($itemstoremove as $r) {
-            $table->data[] = ['core', $r->name, $r->value];
-        }
-
-        $itemstoremove = $DB->get_records_sql("SELECT *
-                                                 FROM {config_plugins}
-                                                WHERE ($where)
-                                             ORDER BY plugin, name", $params);
-        foreach ($itemstoremove as $r) {
-            $table->data[] = [$r->plugin, $r->name, $r->value];
-        }
-    }
-
     $settings->add(
         new admin_setting_configtextarea(
             'cleaner_config/vals',
             new lang_string('vals', 'cleaner_config'),
-            new lang_string('valsdesc', 'cleaner_config') . "<br>\n" . html_writer::table($table),
+            new lang_string('vals_desc', 'cleaner_config'),
             'test',
             PARAM_RAW,
             60,
             5
+        )
+    );
+
+    // The rows the patterns above match, queried and rendered only when the page is shown.
+    $settings->add(
+        new \cleaner_config\admin_setting_preview(
+            'cleaner_config/preview',
+            new lang_string('preview', 'cleaner_config'),
+            ''
         )
     );
 }

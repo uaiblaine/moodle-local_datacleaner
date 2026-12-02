@@ -29,10 +29,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversClass(\cleaner_backup\clean::class)]
 final class cleaner_test extends \advanced_testcase {
     /**
-     * Delete provider.
+     * Filenames, and whether the cleaner deletes them: only a name ending in .mbz matches.
+     *
+     * @return array
      */
     public static function delete_provider(): array {
-        // Array of filename, deleted.
         return [
             ['myfile.txt', false],
             ['myfile.mbz', true],
@@ -45,7 +46,7 @@ final class cleaner_test extends \advanced_testcase {
     }
 
     /**
-     * Test delete backups.
+     * Both the File API delete and the fast delete remove exactly the files whose name ends in .mbz.
      *
      * @param string $filename Name of the file to test.
      * @param bool $deleted Expected deletion result.
@@ -80,7 +81,7 @@ final class cleaner_test extends \advanced_testcase {
             $file->get_filename()
         ));
 
-        // Purge the files table to be sure its fresh.
+        // Start the fast delete half from an empty files table.
         $DB->delete_records('files', []);
 
         // Now recreate this file, and process a fast delete.

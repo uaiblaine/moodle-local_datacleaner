@@ -41,14 +41,12 @@ class matrix extends moodleform {
      */
     public function definition() {
 
-        // Adding additional classes.
         $attrs = $this->_form->getAttributes();
         $this->_form->setAttributes(['class' => 'mform no-overflow'] + $attrs);
 
-        // A text field to seach for configuration items.
         $this->render_search_field();
 
-        // Create the header to be used multiple times.
+        // The environment header row is shown above both lists below.
         $environmentheader = $this->render_environment_list();
 
         // Search results that do not have any saved configuration will be displayed here.
@@ -57,7 +55,6 @@ class matrix extends moodleform {
         // Saved configuration items will be displayed here.
         $this->render_saved_results($environmentheader);
 
-        // Submit / cancel buttons.
         $this->render_submit_buttons();
     }
 
@@ -74,16 +71,16 @@ class matrix extends moodleform {
     }
 
     /**
-     * A list of environments from data passed to the forum. This is populated from the environment bar configuration.
+     * Build the environment header row: a disabled field per environment showing its name and URL.
      *
-     * @return array
+     * @return array Form elements for a group, used above both the search results and the saved items.
      */
     private function render_environment_list() {
         $mform = $this->_form;
 
         $environments = $this->_customdata['environments'];
 
-        // Construct environment header group. This will be used multiple times. Once for search and configured items.
+        // The hidden checkbox lines the header up with the rows below, which start with a checkbox.
         $environmentheader = [];
         $environmentheader[] = &$mform->createElement('advcheckbox', '', '', '', ['class' => 'hiddencb'], [0, 1]);
 
@@ -101,7 +98,7 @@ class matrix extends moodleform {
     }
 
     /**
-     * Search field.
+     * Add the search box, its Search button and a Clear link back to the unfiltered page.
      */
     private function render_search_field() {
         $mform = $this->_form;
@@ -150,7 +147,7 @@ class matrix extends moodleform {
             $mform->addGroup($environmentheader, 'group_header1', '', ' ', false);
         }
 
-        // Display the configured items associated to each environment.
+        // One row per search result: a selection checkbox, then a field per environment.
         foreach ($searchitems as $plugin => $items) {
             foreach ($items as $configname => $item) {
                 // This item exists in the saved config items array, do not display it here.
@@ -188,7 +185,7 @@ class matrix extends moodleform {
                     }
 
                     // For the current environment, populate the contents for searched items.
-                    if ($env->wwwroot == $CFG->wwwroot) {
+                    if (\local_datacleaner\lib::same_site($env->wwwroot, $CFG->wwwroot)) {
                         $mform->setDefault($key, $value);
                     }
 
@@ -196,7 +193,8 @@ class matrix extends moodleform {
                     $mform->setType($key, PARAM_RAW);
                 }
 
-                $mform->addGroup($group, "group_$configname", $plugin . ' | ' . $configname, ' ', false);
+                // Core's form templates print a group label unescaped, so the names are escaped here.
+                $mform->addGroup($group, "group_$configname", s($plugin . ' | ' . $configname), ' ', false);
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);
 
                 if (!empty($notifications)) {
@@ -237,7 +235,8 @@ class matrix extends moodleform {
             $mform->addGroup($environmentheader, 'group_header2', '', ' ', false);
         }
 
-        // Display the configured items associated to each config type.
+        // One row per saved setting: a ticked checkbox (unticking it deletes the saved values), then a field
+        // per environment.
         foreach ($configitems as $plugin => $confignames) {
             foreach ($confignames as $configname => $items) {
                 $plugin = array_values($items)[0]->plugin;
@@ -279,7 +278,8 @@ class matrix extends moodleform {
                     $mform->setType($key, PARAM_RAW);
                 }
 
-                $grouplabel = $plugin . ' | ' . $configname;
+                // Core's form templates print a group label unescaped, so the names are escaped here.
+                $grouplabel = s($plugin . ' | ' . $configname);
                 $mform->addGroup($group, "group_$configname", $grouplabel, ' ', false);
 
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);
@@ -297,11 +297,14 @@ class matrix extends moodleform {
     }
 
     /**
-     * Get the notifications for a given admin setting.
+     * Get the notifications to show as help beside a setting's row.
+     *
+     * Messages come from the core\hook\admin_setting_notification hook when the site has it (core Moodle
+     * up to 5.3 does not); without any, a value forced in config.php gets core's 'configoverride' notice.
      *
      * @param string $configname
      * @param string $plugin
-     * @return array
+     * @return array HTML messages; those from the hook are cleaned with clean_text().
      */
     public function get_admin_setting_notifications(string $configname, string $plugin = ''): array {
         global $CFG;
@@ -313,16 +316,12 @@ class matrix extends moodleform {
             $setting->name = $configname;
             $setting->plugin = $plugin;
 
-            // Dispatch the hook for all settings.
             $notificationhook = new admin_setting_notification($setting);
             \core\di::get(\core\hook\manager::class)->dispatch($notificationhook);
 
-            // If there are notifications, process them.
             $hooknotifications = $notificationhook->get_notifications();
 
-            // Collect all the notifications.
             if (!empty($hooknotifications)) {
-                // Collect all the notifications.
                 foreach ($hooknotifications as $notification) {
                     $notifications[] = clean_text($notification->get_message());
                 }
@@ -339,7 +338,7 @@ class matrix extends moodleform {
     }
 
     /**
-     * Display submit / cancel buttons.
+     * Add the save and cancel buttons, when the form has at least one row.
      */
     private function render_submit_buttons() {
         $mform = $this->_form;

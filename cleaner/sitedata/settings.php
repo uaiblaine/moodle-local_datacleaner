@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -34,7 +34,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_sitedata/allfiletypes',
         new lang_string('allfiletypes', 'cleaner_sitedata'),
-        new lang_string('allfiletypesdesc', 'cleaner_sitedata'),
+        new lang_string('allfiletypes_desc', 'cleaner_sitedata'),
         0
     )
 );
@@ -47,7 +47,7 @@ if ($supportedfiletypes) {
         new admin_setting_configmultiselect(
             'cleaner_sitedata/filetypes',
             new lang_string('filetypes', 'cleaner_sitedata'),
-            new lang_string('filetypesdesc', 'cleaner_sitedata'),
+            new lang_string('filetypes_desc', 'cleaner_sitedata'),
             [],
             $supportedfiletypes
         )
@@ -58,7 +58,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_sitedata/allcontextlevels',
         new lang_string('allcontextlevels', 'cleaner_sitedata'),
-        new lang_string('allcontextlevelsdesc', 'cleaner_sitedata'),
+        new lang_string('allcontextlevels_desc', 'cleaner_sitedata'),
         0
     )
 );
@@ -67,7 +67,7 @@ $settings->add(
     new admin_setting_configmultiselect(
         'cleaner_sitedata/contextlevels',
         new lang_string('contextlevels', 'cleaner_sitedata'),
-        new lang_string('contextlevelsdesc', 'cleaner_sitedata'),
+        new lang_string('contextlevels_desc', 'cleaner_sitedata'),
         [CONTEXT_USER],
         [
             CONTEXT_SYSTEM    => 'System',

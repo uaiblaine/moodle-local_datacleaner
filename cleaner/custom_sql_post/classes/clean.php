@@ -17,7 +17,10 @@
 namespace cleaner_custom_sql_post;
 
 /**
- * Data cleaner class for custom sql post.
+ * Runs administrator-supplied SQL in the post-wash phase.
+ *
+ * The SQL for every environment runs first, then the SQL for the local_envbar environment whose
+ * URL equals this site's wwwroot, when local_envbar is installed.
  *
  * @package    cleaner_custom_sql_post
  * @copyright  2019 Srdjan Janković <srdjan@catalyst.net.nz>
@@ -25,7 +28,9 @@ namespace cleaner_custom_sql_post;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the wash output for this cleaner.
+     *
+     * @var string
      */
     const TASK = 'Custom SQL query in post phase';
 
@@ -33,7 +38,7 @@ class clean extends \local_datacleaner\clean {
      * Generate the config key for an environment's SQL setting.
      *
      * @param string $showtext The environment's display name.
-     * @return string
+     * @return string The key, e.g. 'Staging 2' gives 'sql_env_staging_2'.
      */
     public static function get_env_config_key(string $showtext): string {
         return 'sql_env_' . preg_replace('/[^a-z0-9_]/', '_', strtolower($showtext));
@@ -57,13 +62,11 @@ class clean extends \local_datacleaner\clean {
             self::execute_sql($config->sql);
         }
 
-        if (!class_exists('\local_envbar\local\envbarlib')) {
-            return;
-        }
-
-        $environments = \local_envbar\local\envbarlib::get_records();
+        // The environment whose URL names this site, through the one reader of local_envbar and the one
+        // comparison of sites; an installation without local_envbar has no environments.
+        $environments = \core\di::get(\local_datacleaner\local\envbar::class)->get_records();
         foreach ($environments as $env) {
-            if ($env->matchpattern !== $CFG->wwwroot) {
+            if (!\local_datacleaner\lib::same_site($env->matchpattern, $CFG->wwwroot)) {
                 continue;
             }
 

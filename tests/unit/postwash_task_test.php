@@ -31,62 +31,78 @@ final class postwash_task_test extends advanced_testcase {
      */
     public function test_get_name(): void {
         $task = new postwash();
-        $this->assertEquals(get_string('scheduledstaskpostwash', 'local_datacleaner'), $task->get_name());
+        $this->assertEquals(get_string('postwashtask', 'local_datacleaner'), $task->get_name());
     }
 
     /**
-     * Tests that the postwash scheduled task is disabled after task execution if the enable postwash config setting is turned off.
+     * Run the task and return the task as stored afterwards.
+     *
+     * @return \core\task\scheduled_task
+     */
+    private function run_task(): \core\task\scheduled_task {
+        $task = \core\task\manager::get_scheduled_task(postwash::class);
+        ob_start();
+        try {
+            $task->execute();
+        } finally {
+            ob_end_clean();
+            // The wash logs through debugging(DEBUG_DEVELOPER).
+            $this->resetDebugging();
+        }
+        return \core\task\manager::get_scheduled_task(postwash::class);
+    }
+
+    /**
+     * Make the site safe to wash: another production URL stored and the config.php flag set.
+     */
+    private function make_safe_copy(): void {
+        global $CFG;
+        set_config('original_wwwroot', base64_encode('https://prod.example.com'));
+        $CFG->config_php_settings['local_datacleaner_allowexecution'] = true;
+    }
+
+    /**
+     * An enabled postwash task disables itself after a run once the enable_postwash setting is off.
      */
     public function test_enable_postwash_off(): void {
-        global $CFG;
-
         $this->resetAfterTest(true);
-        $task = new postwash();
+        $this->make_safe_copy();
 
-        // Simulate running on a clone of production, so safety_checks pass.
-        set_config('original_wwwroot', base64_encode('https://prod.example.com'));
-        $CFG->config_php_settings['local_datacleaner_allowexecution'] = true;
+        // The task starts enabled, so only the task's own disable() can turn it off.
+        $task = \core\task\manager::get_scheduled_task(postwash::class);
+        $task->enable();
+        $this->assertEquals(0, \core\task\manager::get_scheduled_task(postwash::class)->get_disabled());
 
-        // Disable the postwash task and execute the task.
         set_config('enable_postwash', 0, 'local_datacleaner');
-
-        ob_start();
-        $task->execute();
-        ob_end_clean();
-
-        // Assert that debug output was generated.
-        $this->assertDebuggingCalled();
-
-        // Check that the postwash scheduled task is still disabled.
-        $freshtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
-        $this->assertEquals(1, $freshtask->get_disabled());
+        $this->assertEquals(1, $this->run_task()->get_disabled());
     }
 
     /**
-     * Tests that the postwash scheduled task is enabled after task execution if the enable postwash config setting is turned on.
+     * Control: with the enable_postwash setting on, the run leaves the task enabled (a post-wash run enables it).
      */
     public function test_enable_postwash_on(): void {
-        global $CFG;
-
         $this->resetAfterTest(true);
-        $task = new postwash();
+        $this->make_safe_copy();
 
-        // Simulate running on a clone of production, so safety_checks pass.
-        set_config('original_wwwroot', base64_encode('https://prod.example.com'));
-        $CFG->config_php_settings['local_datacleaner_allowexecution'] = true;
+        set_config('enable_postwash', 1, 'local_datacleaner');
+        $this->assertEquals(0, $this->run_task()->get_disabled());
+    }
 
-        // Enable the postwash task and execute the task.
+    /**
+     * On an unsafe site the task throws before washing, and stays as it was.
+     */
+    public function test_refuses_on_unsafe_site(): void {
+        $this->resetAfterTest(true);
         set_config('enable_postwash', 1, 'local_datacleaner');
 
-        ob_start();
-        $task->execute();
-        ob_end_clean();
-
-        // Assert that debug output was generated.
-        $this->assertDebuggingCalled();
-
-        // Check that the postwash scheduled task is still enabled.
-        $freshtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
-        $this->assertEquals(0, $freshtask->get_disabled());
+        try {
+            $this->run_task();
+            $this->fail('The task washed an unsafe site.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('scheduledtaskpostwasherror', $e->errorcode);
+        }
+        $this->resetDebugging();
+        $this->assertEquals(1, \core\task\manager::get_scheduled_task(postwash::class)->get_disabled());
+        $this->assertFalse(get_config('local_datacleaner', 'lastwash'));
     }
 }

@@ -17,7 +17,7 @@
 namespace cleaner_completion;
 
 /**
- * Data cleaner class for completion.
+ * Data cleaner class for completion: deletes course and activity completion in the selected courses.
  *
  * @package    cleaner_completion
  * @copyright  2015 Dmitrii Metelkin <dmitriim@catalyst-au.net>
@@ -25,26 +25,26 @@ namespace cleaner_completion;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the progress output of the wash.
      */
     const TASK = 'Removing completion';
 
     /**
-     * Courses.
+     * Ids of the courses to clean, keyed by id, see {@see \local_datacleaner\clean::get_courses()}.
      *
      * @var array
      */
     protected static $courses = [];
 
     /**
-     * Config.
+     * Config of cleaner_completion.
      *
      * @var \stdClass|null
      */
     protected static $config;
 
     /**
-     * Constructor.
+     * Constructor; selects the courses from the cleaner's settings.
      *
      * @param array $options Initialization options.
      */
@@ -57,9 +57,10 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Delete course completion.
+     * Delete course completion (course_completions and course_completion_crit_compl), when the
+     * deletecoursecompletion setting is on.
      *
-     * @param array $courses A list of courses to delete completion for.
+     * @param array $courses Course ids to delete completion for, keyed by id.
      */
     public static function delete_course_completion($courses = []) {
         global $DB;
@@ -78,9 +79,9 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Delete activity completion.
+     * Delete activity completion, when the deleteactivitycompletion setting is on.
      *
-     * @param array $courses A list of courses to delete activity completion for.
+     * @param array $courses Course ids to delete activity completion for, keyed by id.
      */
     public static function delete_activity_completion($courses = []) {
         global $DB;

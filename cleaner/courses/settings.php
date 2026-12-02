@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -35,7 +35,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_courses/minimumage',
         new lang_string('minimumage', 'cleaner_courses'),
-        new lang_string('minimumagedesc', 'cleaner_courses'),
+        new lang_string('minimumage_desc', 'cleaner_courses'),
         365,
         PARAM_INT
     )
@@ -66,7 +66,7 @@ $settings->add(
     new admin_setting_configmulticheckbox(
         'cleaner_courses/categories',
         new lang_string('categories', 'cleaner_courses'),
-        new lang_string('categoriesdesc', 'cleaner_courses'),
+        new lang_string('categories_desc', 'cleaner_courses'),
         $defaultcategories,
         $categoriesbyname
     )
@@ -81,11 +81,8 @@ $table->head = [
 
 $config = get_config('cleaner_courses');
 
-if (isset($config->courses)) {
-    $shortnames = explode("\n", $config->courses);
-} else {
-    $shortnames = [];
-}
+// One shortname per line, whatever the line ending; the same split as the cleaner's.
+$shortnames = \local_datacleaner\lib::split_list($config->courses ?? '');
 
 $params = [];
 $placeholders = [];
@@ -122,7 +119,7 @@ $settings->add(
     new admin_setting_configtextarea(
         'cleaner_courses/courses',
         new lang_string('courses', 'cleaner_courses'),
-        new lang_string('coursesdesc', 'cleaner_courses') . "<br>\n" . html_writer::table($table),
+        new lang_string('courses_desc', 'cleaner_courses') . "<br>\n" . html_writer::table($table),
         "",
         PARAM_RAW,
         60,

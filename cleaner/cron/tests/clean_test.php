@@ -71,7 +71,7 @@ final class clean_test extends \advanced_testcase {
 
     /**
      * clean_metadata() should scrub running metadata, empty the ad-hoc queue and
-     * remove only the cleaner_ lock rows.
+     * remove only the cron_ lock rows.
      */
     public function test_clean_metadata_scrubs_running_state(): void {
         global $DB;
@@ -106,6 +106,35 @@ final class clean_test extends \advanced_testcase {
         // Only the cron_foo lock row is removed.
         $this->assertFalse($DB->record_exists('lock_db', ['resourcekey' => 'cron_foo']));
         $this->assertTrue($DB->record_exists('lock_db', ['resourcekey' => 'core_cron']));
+    }
+
+    /**
+     * Inside the post-wash task, clean_metadata() keeps that running task's own lock row and run state, and
+     * still clears every other task's.
+     */
+    public function test_clean_metadata_keeps_the_running_task(): void {
+        global $DB;
+
+        $running = '\\local_datacleaner\\task\\postwash';
+        $DB->set_field('task_scheduled', 'timestarted', 123, ['classname' => $running]);
+        $other = $this->register_marker_task();
+        $DB->set_field('task_scheduled', 'timestarted', 123, ['classname' => $other]);
+        $this->seed_lock('cron_' . $running);
+        $this->seed_lock('cron_' . $other);
+
+        new clean(['dryrun' => false, 'verbose' => false, 'runningtask' => $running]);
+        clean::clean_metadata((object)['deletemetadata' => 1]);
+
+        $this->assertTrue($DB->record_exists('lock_db', ['resourcekey' => 'cron_' . $running]));
+        $this->assertEquals(123, $DB->get_field('task_scheduled', 'timestarted', ['classname' => $running]));
+        // Control: the other task's lock and run state are cleared.
+        $this->assertFalse($DB->record_exists('lock_db', ['resourcekey' => 'cron_' . $other]));
+        $this->assertNull($DB->get_field('task_scheduled', 'timestarted', ['classname' => $other]));
+
+        // Without a running task (the CLI wash), the post-wash task's lock row goes too.
+        new clean(['runningtask' => '']);
+        clean::clean_metadata((object)['deletemetadata' => 1]);
+        $this->assertFalse($DB->record_exists('lock_db', ['resourcekey' => 'cron_' . $running]));
     }
 
     /**

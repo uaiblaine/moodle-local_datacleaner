@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new \local_datacleaner\admin_setting_sql_textarea(
         'cleaner_custom_sql_post/sql',
         new lang_string('sql', 'cleaner_custom_sql_post'),
-        new lang_string('sqldesc', 'cleaner_custom_sql_post'),
+        new lang_string('sql_desc', 'cleaner_custom_sql_post'),
         '',
         PARAM_RAW
     )
@@ -46,15 +46,16 @@ $settings->add(
     )
 );
 
-if (class_exists('\local_envbar\local\envbarlib')) {
-    $environments = \local_envbar\local\envbarlib::get_records();
+$envbar = \core\di::get(\local_datacleaner\local\envbar::class);
+if ($envbar->is_installed()) {
+    $environments = $envbar->get_records();
     foreach ($environments as $env) {
         $key = \cleaner_custom_sql_post\clean::get_env_config_key($env->showtext);
         $settings->add(
             new \local_datacleaner\admin_setting_sql_textarea(
                 'cleaner_custom_sql_post/' . $key,
                 "SQL for '{$env->showtext}'",
-                new lang_string('sqlenvironmentdesc', 'cleaner_custom_sql_post', $env->matchpattern),
+                new lang_string('sqlenvironment_desc', 'cleaner_custom_sql_post', $env->matchpattern),
                 '',
                 PARAM_RAW
             )

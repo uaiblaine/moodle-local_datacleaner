@@ -127,11 +127,14 @@ final class table_scrambler_test extends advanced_testcase {
     /**
      * Tests that the temporary tables are created with the correct data, sorted and without duplicates.
      *
+     * Each table keeps the field's first distinct values in id order, up to the largest prime that
+     * {@see table_scrambler::get_prime_factors()} returns for the record count (six records and two fields give
+     * [2, 3]), then sorts them, so three values per table.
+     *
      * @param array $inputdata Input records for the test table.
      * @param array $expectedfirst Expected data in the temporary first name table.
      * @param array $expectedlast Expected data in the temporary last name table.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::create_temporary_tables
      */
     #[DataProvider('provider_for_it_creates_sorted_temporary_tables')]
     public function test_it_creates_sorted_temporary_tables($inputdata, $expectedfirst, $expectedlast): void {
@@ -166,8 +169,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that the scrambler requires a table name and fields to be provided.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_table
-     * @covers \local_datacleaner\table_scrambler::get_fields_to_scramble
      */
     public function test_it_requires_a_table_name_and_fields(): void {
         $scrambler = new table_scrambler('table', ['name', 'address']);
@@ -181,7 +182,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param string|null $except Comma-separated list of IDs to scramble; if null or empty, all IDs are scrambled.
      * @param array $expected Expected table data after scrambling.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::execute
      */
     #[DataProvider('provider_for_it_scrambles_names')]
     public function test_it_scrambles_names($except, $expected): void {
@@ -208,36 +208,9 @@ final class table_scrambler_test extends advanced_testcase {
     }
 
     /**
-     * Tests that values from records outside the change-only IDs are returned.
-     *
-     * @return void
-     * @covers \local_datacleaner\table_scrambler::get_values_to_exclude
-     */
-    public function test_it_gets_values_to_exclude(): void {
-         global $DB;
-         $this->resetAfterTest(true);
-
-        $table = $this->create_test_data();
-        $scrambler = new table_scrambler('test_names', ['first', 'last']);
-        $method = new ReflectionMethod(table_scrambler::class, 'get_values_to_exclude');
-        $method->setAccessible(true);
-
-        self::assertSame([], $method->invoke($scrambler, 'first'));
-
-        $scrambler->set_change_only_ids('2,4');
-        self::assertSame(
-            ['David', 'Bill', 'Brendan', 'Sarah'],
-            $method->invoke($scrambler, 'first')
-        );
-
-        $DB->get_manager()->drop_table($table);
-    }
-
-    /**
      * Tests that scrambling can restrict replacement values to the changed IDs.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::execute
      */
     public function test_it_scrambles_using_only_values_from_changed_ids(): void {
         global $DB;
@@ -269,33 +242,68 @@ final class table_scrambler_test extends advanced_testcase {
     }
 
     /**
-     * Tests that an exception is thrown when no prime can be found after the given number.
+     * Tests that more retained rows than a statement may bind parameters (65,535 on PostgreSQL) still scramble:
+     * the values of the rows kept unchanged leave the pool through a sub-query, not a list of parameters.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_after
      */
-    public function test_it_throws_an_exception_if_cannot_find_the_next_prime(): void {
-        global $CFG;
-        if ($CFG->branch < 32) {
-            $this->setExpectedException(invalid_parameter_exception::class);
-        } else {
-            $this->expectException(invalid_parameter_exception::class);
+    public function test_it_excludes_retained_values_without_a_parameter_per_value(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        $table = $this->create_test_data([]);
+        $rows = [];
+        for ($i = 1; $i <= 66000; $i++) {
+            $rows[] = ['first' => "f{$i}", 'last' => "l{$i}"];
+        }
+        foreach (array_chunk($rows, 5000) as $chunk) {
+            $DB->insert_records('test_names', $chunk);
         }
 
-        table_scrambler::get_prime_after(999999);
+        $scrambler = new table_scrambler('test_names', ['first', 'last']);
+        $scrambler->set_change_only_ids('1,2,3');
+        $scrambler->set_restrict_values_to_changed_ids();
+        $scrambler->execute();
+
+        $scrambled = $DB->get_records('test_names', null, 'id ASC', 'id, first, last', 0, 4);
+        // The three changed rows take a value from the pool of the changed rows only, or an empty one when the
+        // pool is shorter than the prime; never the value of a retained row.
+        foreach ([1, 2, 3] as $id) {
+            self::assertContains($scrambled[$id]->first, ['', 'f1', 'f2', 'f3']);
+            self::assertContains($scrambled[$id]->last, ['', 'l1', 'l2', 'l3']);
+        }
+        // Control: a retained row is unchanged.
+        self::assertSame('f4', $scrambled[4]->first);
+        self::assertSame(66000, $DB->count_records('test_names'));
+
+        $DB->get_manager()->drop_table($table);
     }
 
     /**
-     * Tests that the prime factors for 14351 are 113 and 127.
+     * Tests that primes are computed past 997, the end of the list the scrambler used to carry: a table of
+     * more than about 945,000 rows needs them.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_factors
+     */
+    public function test_primes_have_no_upper_limit(): void {
+        self::assertSame(1000003, table_scrambler::get_prime_after(999999));
+        // The square root of 2,000,000 is 1414.2; the first prime at or above 1414 is 1423.
+        self::assertSame([1423, 1427, 1429], table_scrambler::get_prime_factors(3, 2000000));
+        self::assertTrue(table_scrambler::is_prime(1009));
+        self::assertFalse(table_scrambler::is_prime(1001));
+        self::assertFalse(table_scrambler::is_prime(1));
+    }
+
+    /**
+     * Tests that the two prime factors returned for 14351 multiply to at least 113 * 127 (= 14351) and at most 127 * 131.
+     *
+     * @return void
      */
     public function test_the_2_prime_factors_for_14351_are_113_127(): void {
         $factors = table_scrambler::get_prime_factors(2, 14351);
         $product = array_product($factors);
         self::assertGreaterThanOrEqual(113 * 127, $product);
-        // We could possibly get something smaller, ensure another algorithm is not worst than our current one.
+        // The current algorithm returns [127, 131]; a different one may return a smaller product, never a larger one.
         self::assertLessThanOrEqual(127 * 131, $product);
     }
 
@@ -305,7 +313,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param int $number Input number.
      * @param int $expected Expected next prime.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_after
      */
     #[DataProvider('provider_for_the_next_prime_after')]
     public function test_the_next_prime_after($number, $expected): void {
@@ -320,7 +327,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param int $number Number to factorize.
      * @param int[] $expected Expected array of prime factors.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_factors
      */
     #[DataProvider('provider_for_the_prime_factors')]
     public function test_the_prime_factors($count, $number, $expected): void {
@@ -351,7 +357,6 @@ final class table_scrambler_test extends advanced_testcase {
         $dbmanager->create_temp_table($table);
 
         // Fill some data.
-        // Not using $DB->insert_records() because it did not exist in Moodle 26.
         foreach ($data as $row) {
             $DB->insert_record('test_names', $row);
         }

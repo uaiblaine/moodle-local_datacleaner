@@ -29,6 +29,8 @@ use PHPUnit\Framework\Attributes\CoversClass;
 final class core_clean_test extends \advanced_testcase {
     /**
      * Create one row in a backup table and one in a tool_monitor table.
+     *
+     * MUC file deletion is off so the run leaves the test site's cache configuration alone.
      */
     protected function setUp(): void {
         global $DB;

@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings for Environment matrix.
+ * CLI script that applies the environment matrix on its own, without the other cleaners.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -51,42 +51,38 @@ $help = "Standalone Environment matrix cleaner.
 Options:
  -h, --help     Print out this help
      --run      Actually run the clean process
-     --force    Skip all prod detection safety checks
+     --force    Skip the check of the production URL saved in the database (missing, or equal to this
+                site's URL). The config.php flag, a production URL pinned in config.php and the
+                Environment bar's production URL are always checked
      --verbose  Be noisy about what is being done or would be done
-     --reset    This will clear the configured items for other environments.
-                With --force on the production site, this clears all configured items.
+     --reset    Clear the values saved for other environments even when the matrix is set to keep them
 
 Example:
-\$sudo -u www-data /usr/bin/php local/datacleaner/cleanerenvironment_matrix/cli/matrix_replace.php --run
+\$sudo -u www-data /usr/bin/php local/datacleaner/cleaner/environment_matrix/cli/matrix_replace.php --run
 ";
 
 if (!$options['run']) {
     echo $help;
-    die;
+    die();
 }
 
 if ($options['help']) {
     echo $help;
-    die;
+    die();
 }
 
-$options['dryrun'] = 0;
+$options['dryrun'] = false;
+\local_datacleaner\clean::set_options(['dryrun' => false, 'verbose' => (bool) $options['verbose']]);
 
-// Never run on production unless forced. Exits if this is the production site.
+// Exits on an unsafe site, see lib::get_unsafe_reasons(); --force skips only the stored production URL.
 if ($options['force']) {
-    print_message("Safety checks skipped due to --force command line option.\n", true);
-    if ($options['reset'] && \local_datacleaner\lib::is_original_wwwroot()) {
-        print_message("WARNING: This is the production site. --reset will purge all saved environment configuration.\n", true);
-    }
-} else {
-    safety_checks(false);
+    print_message("--force: the check of the production URL saved in the database is skipped.\n", true);
 }
+safety_checks(false, false, $options['force']);
 
-$cleaner = new cleaner_environment_matrix\clean();
-
-// Cheat a little.
-$reflection = new \ReflectionProperty(get_class($cleaner), 'options');
-$reflection->setAccessible(true);
-$reflection->setValue($cleaner, $options);
-
-$cleaner::execute();
+// The same door as cli/clean.php: run_wash() checks again and holds the wash lock.
+$plugins = array_filter(
+    \local_datacleaner\plugininfo\cleaner::get_plugins_by_sortorder(),
+    fn($plugin) => $plugin->name === 'environment_matrix'
+);
+\local_datacleaner\clean::run_wash($plugins, $options + ['filter' => 'environment_matrix']);

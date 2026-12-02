@@ -15,13 +15,14 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Version details.
+ * Language strings (Brazilian Portuguese).
  *
- * @package    local_datacleaner
- * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
+ * @package    cleaner_backup
+ * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
-$subplugins = (array) json_decode(file_get_contents(__DIR__ . "/subplugins.json"))->plugintypes;
+$string['fastdelete'] = 'Exclusão rápida';
+$string['fastdelete_desc'] = 'Faz uma exclusão rápida. Isso apaga as referências de arquivos na tabela de arquivos, mas não apaga os arquivos em disco. É útil quando o sistema de arquivos guarda os arquivos em um local remoto ou quando os arquivos são compartilhados entre ambientes.';
+$string['pluginname'] = 'Excluir arquivos de backup';
+$string['privacy:metadata'] = 'O plugin Excluir arquivos de backup não armazena nenhum dado pessoal.';

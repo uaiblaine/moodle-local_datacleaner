@@ -26,14 +26,14 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(clean::class)]
 final class config_test extends advanced_testcase {
-    /** @var Column names */
+    /** @var string[] Names of the core settings the cleaner is configured to delete. */
     private $names;
 
-    /** @var Column values */
+    /** @var string[] Values of the core settings the cleaner is configured to delete. */
     private $values;
 
     /**
-     * Insert some config make sure they are gone
+     * Configure the cleaner with three names and two values, and create a core setting matching each.
      */
     protected function setUp(): void {
         parent::setUp();
@@ -69,7 +69,7 @@ final class config_test extends advanced_testcase {
     }
 
     /**
-     * Test the wheresql function
+     * Test get_where(): one LIKE condition per configured name and value, names first.
      */
     public function test_cleaner_config_getwhere(): void {
 
@@ -77,13 +77,8 @@ final class config_test extends advanced_testcase {
 
         $configcleaner = new clean();
         [$where, $params] = $configcleaner->get_where();
-        if (method_exists($this, 'assertMatchesRegularExpression')) {
-            $this->assertMatchesRegularExpression("/name LIKE ?/", $where);
-            $this->assertMatchesRegularExpression("/value LIKE ?/", $where);
-        } else {
-            $this->assertRegExp("/name LIKE ?/", $where);
-            $this->assertRegExp("/value LIKE ?/", $where);
-        }
+        $this->assertMatchesRegularExpression("/name LIKE ?/", $where);
+        $this->assertMatchesRegularExpression("/value LIKE ?/", $where);
         $this->assertEquals('unittestname1', $params[0]);
         $this->assertEquals('unittestname2', $params[1]);
         $this->assertEquals('unittestname3', $params[2]);
@@ -92,7 +87,7 @@ final class config_test extends advanced_testcase {
     }
 
     /**
-     * Test the execute function
+     * Test that execute() deletes the core settings matching the configured names and values.
      */
     public function test_cleaner_config_execute(): void {
         global $DB;
@@ -111,5 +106,31 @@ final class config_test extends advanced_testcase {
         $valsafter = $DB->count_records_select('config', "value LIKE '%unittestvals%'");
         $this->assertEquals(0, $namesafter);
         $this->assertEquals(0, $valsafter);
+    }
+
+    /**
+     * The settings preview escapes names and values and masks secret ones, by name or by shape.
+     */
+    public function test_settings_preview_escapes_and_masks(): void {
+        $this->resetAfterTest(true);
+
+        set_config('names', "unittest%\r\npasswordsaltmain", 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        set_config('unittest<script>alert(1)</script>', '<b>bold</b>');
+        set_config('passwordsaltmain', 'saltvaluenotshown');
+        set_config('unittestkey', 'Abcdef0123456789Abcdef0123456789', 'cleaner_config');
+
+        $setting = new \cleaner_config\admin_setting_preview('cleaner_config/preview', 'Preview', '');
+        $html = $setting->output_html(null);
+
+        $this->assertStringNotContainsString('<script>', $html);
+        $this->assertStringContainsString('unittest&lt;script&gt;', $html);
+        $this->assertStringNotContainsString('<b>bold</b>', $html);
+        $this->assertStringContainsString('&lt;b&gt;bold&lt;/b&gt;', $html);
+        $this->assertStringNotContainsString('saltvaluenotshown', $html);
+        $this->assertStringNotContainsString('Abcdef0123456789Abcdef0123456789', $html);
+        $this->assertStringContainsString(\local_datacleaner\local\secrets::MASK, $html);
+        // Control: a plain value is shown.
+        $this->assertStringContainsString('unittestname1value', $html);
     }
 }

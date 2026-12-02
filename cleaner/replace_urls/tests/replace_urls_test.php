@@ -26,17 +26,17 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(clean::class)]
 final class replace_urls_test extends advanced_testcase {
-    /** @var Course values */
+    /** @var \stdClass Course whose fullname is the original site URL. */
     private $course;
 
     /**
-     * Insert some config make sure they are gone
+     * Sets the original site URL and creates a course whose fullname holds it.
      */
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest(true);
 
-        // Set config for original and new site.
+        // Original URL and the cleaner switches; each test sets newsiteurl itself.
         set_config('origsiteurl', 'local.origin', 'cleaner_replace_urls');
         set_config('enabled', 1, 'cleaner_replace_urls');
         set_config('cleantext', 1, 'cleaner_replace_urls');
@@ -57,15 +57,13 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Regression test for old functions
-     * @group test_replace_url
+     * Tests that a text column holding the original URL gets the configured newsiteurl.
      */
     public function test_replace_url(): void {
         global $DB;
 
         $this->resetAfterTest(true);
 
-        // Set the newsiteurl config.
         set_config('newsiteurl', 'new.origin', 'cleaner_replace_urls');
 
         $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
@@ -77,14 +75,7 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Test that wysiwyg fields (columns paired with a *format column) are replaced.
-     *
-     * Regression test for https://github.com/catalyst/moodle-local_datacleaner/issues/201
-     * The bug was an inner foreach reusing the outer $column variable, causing the
-     * wysiwyg scan to only run once (on the last outer iteration) and silently corrupt
-     * earlier columns — so content-type fields were never cleaned.
-     *
-     * @group test_replace_wysiwyg
+     * Test that wysiwyg fields (columns paired with a *format column) are replaced with only 'cleanwysiwyg' on.
      */
     public function test_replace_wysiwyg(): void {
         global $DB;
@@ -117,15 +108,13 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Test the replace without newsite
-     * @group without
+     * Test that an empty newsiteurl falls back to $CFG->wwwroot.
      */
     public function test_replace_url_with_wwwroot(): void {
         global $DB, $CFG;
 
         $this->resetAfterTest(true);
 
-        // Set the newsiteurl to null.
         set_config('newsiteurl', '', 'cleaner_replace_urls');
 
         $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
@@ -134,5 +123,56 @@ final class replace_urls_test extends advanced_testcase {
         $namesafter = $DB->get_record_sql('SELECT fullname FROM {course} WHERE id=:name', ['name' => $this->course->id]);
 
         $this->assertEquals($CFG->wwwroot, $namesafter->fullname);
+    }
+
+    /**
+     * Text columns are chosen by Moodle's portable meta type, whatever the native type name is
+     * (MySQL and MariaDB report a TEXT column as longtext).
+     */
+    public function test_text_columns_by_meta_type(): void {
+        $column = fn(string $type, string $metatype) => new \database_column_info((object) [
+            'name' => 'x', 'type' => $type, 'meta_type' => $metatype, 'max_length' => -1,
+        ]);
+        $this->assertTrue(clean::is_text_column($column('longtext', 'X')));
+        $this->assertTrue(clean::is_text_column($column('mediumtext', 'X')));
+        $this->assertTrue(clean::is_text_column($column('varchar', 'C')));
+        $this->assertFalse(clean::is_text_column($column('bigint', 'I')));
+    }
+
+    /**
+     * Replacing in the config tables never rewrites the settings that hold the production URL, whatever
+     * 'cleanconfig' says: they are what the wash reads to refuse itself on production.
+     */
+    public function test_cleanconfig_keeps_the_production_url_settings(): void {
+        global $DB;
+
+        set_config('cleanconfig', 1, 'cleaner_replace_urls');
+        set_config('cleanwysiwyg', 0, 'cleaner_replace_urls');
+        set_config('skiptables', '', 'cleaner_replace_urls');
+        set_config('newsiteurl', 'new.origin', 'cleaner_replace_urls');
+
+        $url = 'http://local.origin';
+        set_config('prodwwwroot', $url, 'local_envbar');
+        set_config('original_wwwroot', $url, 'local_datacleaner');
+        set_config('original_wwwroot', $url);
+        set_config('anothersetting', $url, 'local_datacleaner');
+
+        $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
+        $configcleaner::execute();
+
+        // Control: another setting of the same table is replaced, so the config tables were in scope.
+        $this->assertSame(
+            'http://new.origin',
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_datacleaner', 'name' => 'anothersetting'])
+        );
+        $this->assertSame(
+            $url,
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_envbar', 'name' => 'prodwwwroot'])
+        );
+        $this->assertSame(
+            $url,
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_datacleaner', 'name' => 'original_wwwroot'])
+        );
+        $this->assertSame($url, $DB->get_field('config', 'value', ['name' => 'original_wwwroot']));
     }
 }

@@ -22,6 +22,10 @@ use local_datacleaner\plugininfo\cleaner;
 /**
  * Class for the postwash scheduled task.
  *
+ * Runs the post-wash cleaners (sortorder 200 and above) again on a washed site. Disabled by default; a
+ * post-wash run from the CLI enables it when the enable_postwash setting is on, and it disables itself
+ * after a run once that setting is off.
+ *
  * @package    local_datacleaner
  * @copyright  2026 Abhinav Gandham <abhinavgandham@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -33,7 +37,7 @@ class postwash extends \core\task\scheduled_task {
      * @return string The task name.
      */
     public function get_name() {
-        return get_string('scheduledstaskpostwash', 'local_datacleaner');
+        return get_string('postwashtask', 'local_datacleaner');
     }
 
     /**
@@ -46,7 +50,8 @@ class postwash extends \core\task\scheduled_task {
 
         require_once($CFG->dirroot . '/local/datacleaner/cli/lib.php');
 
-        // Run safety checks to ensure we are not running on production.
+        // Run safety checks to ensure we are not running on production; run_wash() checks again.
+        clean::set_options(['dryrun' => false, 'verbose' => true]);
         try {
             safety_checks(false, true);
         } catch (\Exception $error) {
@@ -57,7 +62,12 @@ class postwash extends \core\task\scheduled_task {
         clean::debug_info();
         mtrace(get_string('postwashrunning', 'local_datacleaner'));
         $plugins = cleaner::get_enabled_plugins_by_sortorder();
-        clean::run_wash($plugins, ['run-post-wash' => true, 'verbose' => true]);
+        clean::run_wash($plugins, [
+            'run-post-wash' => true,
+            'verbose' => true,
+            // The cron cleaner keeps this task's own lock and run state, see cleaner_cron\clean::clean_metadata().
+            'runningtask' => \core\task\manager::get_canonical_class_name($this),
+        ]);
         mtrace(get_string('postwashcompleted', 'local_datacleaner'));
 
         // If the setting has since been turned off, this is the last scheduled run.
