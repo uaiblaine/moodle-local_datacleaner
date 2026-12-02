@@ -78,6 +78,8 @@ class clean extends \local_datacleaner\clean {
      * @param object $config Plugin config; nothing happens unless deletemetadata is set.
      */
     public static function clean_metadata(object $config) {
+        global $DB;
+
         if (empty($config->deletemetadata)) {
             return;
         }
@@ -109,9 +111,12 @@ class clean extends \local_datacleaner\clean {
         // the global 'cron_core_cron'), so a stale lock cannot block a task here. Only the
         // DB lock factory stores locks in lock_db; with any other factory this deletes nothing.
         // The wash lock (local_datacleaner_wash) does not start with cron_ and is never touched.
+        // The underscore of the prefix is literal: unescaped it matches any character, and cronXfoo would go too.
+        $like = $DB->sql_like('resourcekey', '?', true, true, false);
+        $prefix = $DB->sql_like_escape('cron_') . '%';
         $keeplock = $running === '' ? '' : ' AND resourcekey <> ?';
-        $lockparams = $running === '' ? ['cron_%'] : ['cron_%', 'cron_' . $running];
-        self::execute_bound("DELETE FROM {lock_db} WHERE resourcekey LIKE ?{$keeplock}", $lockparams);
+        $lockparams = $running === '' ? [$prefix] : [$prefix, 'cron_' . $running];
+        self::execute_bound("DELETE FROM {lock_db} WHERE {$like}{$keeplock}", $lockparams);
     }
 
     /**

@@ -90,6 +90,7 @@ final class clean_test extends \advanced_testcase {
 
         $this->seed_lock('cron_foo');
         $this->seed_lock('core_cron');
+        $this->seed_lock('cronXfoo');
 
         clean::clean_metadata((object)['deletemetadata' => 1]);
 
@@ -103,9 +104,10 @@ final class clean_test extends \advanced_testcase {
         // Ad-hoc queue emptied.
         $this->assertEquals(0, $DB->count_records('task_adhoc'));
 
-        // Only the cron_foo lock row is removed.
+        // Only the cron_foo lock row is removed: the underscore of the prefix is literal, so cronXfoo stays.
         $this->assertFalse($DB->record_exists('lock_db', ['resourcekey' => 'cron_foo']));
         $this->assertTrue($DB->record_exists('lock_db', ['resourcekey' => 'core_cron']));
+        $this->assertTrue($DB->record_exists('lock_db', ['resourcekey' => 'cronXfoo']));
     }
 
     /**

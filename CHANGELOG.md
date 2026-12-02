@@ -1,5 +1,62 @@
 # Changelog
 
+## [2026120200] - 2026-12-02 (fork 2026010126+uai.2)
+
+Fixes of the external security audit of 2026-12-02 (SEC-01 to SEC-08). **Upgrade:** copies that use the custom
+SQL cleaners need `$CFG->local_datacleaner_allowcustomsql = true;` in `config.php` (see README, "Configuration").
+
+### Security
+
+- The users cleaner always removes, for the cleaned users only, their web service and REST tokens, private
+  keys, mobile devices, MFA factors and secrets, password history and reset requests, linked OAuth 2 logins,
+  OAuth 2 and backpack tokens, and blanks `user.secret`; unless `cleaner_users/keepprofiledata` is on it also
+  removes their custom profile field values, picture description and pending email change. Site
+  administrators and kept users keep theirs. The core cleaner removes the site's OAuth 2 access tokens and
+  blanks the system account refresh tokens and the issuers' client secrets, and, unless
+  `cleaner_core/keepmessages` is on, empties messages, notifications and individual and self conversations.
+  Scrambled accounts no longer receive a kept user's alternate names, department, institution, address or
+  city. Dry runs print counts per table (SEC-02.1, SEC-02.2).
+- The post-wash SQL of the other environments is deleted at the end of a wash, following the matrix's "keep
+  the other environments" setting and `--reset`; per-environment keys are a slug plus a hash, so names
+  differing in punctuation or accents no longer share one SQL text; the upgrade renames unambiguous keys
+  (SEC-02.3, SEC-06.3).
+- One secret rule (admin-tree password classes, `adminpresets/sensiblesettings`, names, value shapes,
+  `sodium:` values) serves the config cleaner's preview and the environment matrix. The preview no longer
+  lists a secret row matched only by its value pattern and caps each table at 200 rows; the name and value
+  patterns are wider (hmac, bearer, webhook, dsn, keys, key digits; Bearer/Basic, connection-string and query
+  secrets, PEM labels with digits) (SEC-01, SEC-05.5).
+- Off production, a password forced in `config.php` is never prefilled in the matrix and is found by name
+  only; applying the matrix no longer switches the user in a dry run, restores the user afterwards, and puts
+  back the previous value when a setting rejects the new one; values of environments removed from the
+  Environment bar can be purged from the matrix page; matrix saves and purges are logged by name and id only
+  (SEC-05.2-.4, SEC-08).
+- A run refused by the safeguards or by the wash lock writes nothing: the `--force` notice follows the
+  safeguards, and the context, `lastwash` and log header are written by `run_wash()` once it holds the lock;
+  `matrix_replace.php` logs like `cli/clean.php` (SEC-04).
+- The custom SQL cleaners need `$CFG->local_datacleaner_allowcustomsql` in `config.php`: the post-wash task can
+  be run from the web ("Run now"), so the database settings alone no longer let a web administrator run SQL
+  (SEC-06.1). The wash logs SQL with `?` placeholders only (SEC-05.1).
+- `split_sql()`: nested PostgreSQL block comments (a commented-out statement ran), MySQL `--` only before white
+  space, PostgreSQL `E'...'` strings, MySQL backticks without backslash escapes; MySQL `/*! */` refused (SEC-06.2).
+- The Environment bar's names and URLs are escaped and their credentials redacted in the settings pages and
+  logs; a URL is linked only when it is http(s) (SEC-03).
+
+### Fixes
+
+- The email cleaner never unsets core's email settings, defaults the suffix to `.invalid` and validates the
+  ignore pattern on save (SEC-07.1). On MySQL and MariaDB the courses and users removal cleaners warn that
+  dependent rows stay (SEC-07.2). The cascade revert runs every statement and drops leftover constraints
+  (SEC-07.3).
+- Config log rows for the cleaner switch and the scheduled-task selection; `clean.log` takes
+  `$CFG->filepermissions`; the completion preview matches shortnames exactly; the cron cleaner escapes its LIKE;
+  the scrambler takes integer ids and always drops its temporary tables (SEC-08).
+
+### Declined
+
+- `MOODLE_INTERNAL` in files that only declare functions or classes, and pinning the fleet's own CI workflow
+  (fleet rules); the `application/g-zip` and inline-JavaScript claims (refuted); filenames kept by the sitedata
+  cleaner (the path hash must stay unique); the pre-2022 upgrade step left as upstream wrote it.
+
 ## [2026120101] - 2026-12-01 (fork 2026010126+uai.1)
 
 Fixes of the fork's audit of 2026-12-01. Changes what the safeguards accept (see README, "Safeguards").

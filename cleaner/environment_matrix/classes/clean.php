@@ -53,7 +53,8 @@ class clean extends \local_datacleaner\clean {
 
         $dryrun = !empty(self::$options['dryrun']);
         $verbose = !empty(self::$options['verbose']);
-        $purge = !empty(self::$options['reset']) || !get_config('cleaner_environment_matrix', 'keepotherenvironments');
+        // The rule cleaner_custom_sql_post follows for its own per-environment settings.
+        $purge = !\local_datacleaner\clean::keeps_other_environments();
 
         self::debugmemory();
 
@@ -100,63 +101,107 @@ class clean extends \local_datacleaner\clean {
      * Write every value saved for an environment, through set_config() and then the admin setting's own
      * write_setting() so that its validation and side effects run.
      *
+     * A dry run only prints the settings it would write: it neither switches the user nor builds the admin tree.
+     * A real run builds the tree as the main admin and switches back to the previous user afterwards, even on an
+     * exception. When write_setting() rejects a value, the setting gets back the value it had before (or none).
+     *
      * @param \stdClass $environment The environment record.
      * @param bool $dryrun Only print what would be written.
      * @param bool $verbose Print each setting.
      */
     private static function apply_environment(\stdClass $environment, bool $dryrun, bool $verbose): void {
+        global $USER;
+
         $matrixdata = local\matrix::get_matrix_data($environment);
 
-        // The admin tree holds only the settings the current user may configure,
-        // so build it as the main admin.
-        \core\session\manager::set_user(get_admin());
-
-        // Build admin tree once for all setting lookups.
-        $admintree = admin_get_root(true);
-
-        foreach ($matrixdata as $items) {
-            foreach ($items as $env) {
-                $config = $env[$environment->id];
-
-                // A core setting needs a null plugin: set_config() with 'core' would write to config_plugins.
-                $config->plugin = ($config->plugin == 'core') ? null : $config->plugin;
-                $label = ($config->plugin ?? 'core') . '/' . $config->config;
-
-                if ($verbose) {
-                    mtrace("set_config {$label} = " . \local_datacleaner\local\secrets::MASK);
-                }
-                if ($dryrun) {
-                    continue;
-                }
-                set_config($config->config, $config->value, $config->plugin);
-
-                // A settings page keys each setting by its plugin and name joined with no separator;
-                // core settings have no plugin part.
-                $elementname = $config->plugin . $config->config;
-
-                $relevantobject = null;
-                foreach ($admintree->search($config->config) as $node) {
-                    if ($node->page instanceof \admin_settingpage && isset($node->page->settings->$elementname)) {
-                        $relevantobject = $node->page->settings->$elementname;
-                        break;
+        if ($dryrun) {
+            if ($verbose) {
+                foreach ($matrixdata as $items) {
+                    foreach ($items as $env) {
+                        $label = $env[$environment->id]->plugin . '/' . $env[$environment->id]->config;
+                        mtrace("Would set_config {$label} = " . \local_datacleaner\local\secrets::MASK);
                     }
                 }
+            }
+            return;
+        }
 
-                if ($relevantobject === null || $relevantobject->plugin != $config->plugin) {
-                    continue;
-                }
-                if ($verbose) {
-                    mtrace("write_setting {$label} = " . \local_datacleaner\local\secrets::MASK);
-                }
-                // Write the value just stored again through the setting, so its validation and any side
-                // effects of its write_setting() run. Settings whose form data differs from the stored
-                // value, such as durations, ignore it.
-                $errors = $relevantobject->write_setting($relevantobject->get_setting());
-                if ($errors != '') {
-                    // An error message may quote the value: name the setting only.
-                    mtrace("write_setting {$label} reported an error.");
+        $previoususer = $USER;
+        try {
+            // The admin tree holds only the settings the current user may configure,
+            // so build it as the main admin.
+            \core\session\manager::set_user(get_admin());
+
+            // Build admin tree once for all setting lookups.
+            $admintree = admin_get_root(true);
+
+            foreach ($matrixdata as $items) {
+                foreach ($items as $env) {
+                    self::apply_value($admintree, $env[$environment->id], $verbose);
                 }
             }
+        } finally {
+            \core\session\manager::set_user($previoususer);
+        }
+    }
+
+    /**
+     * Write one saved value, then run it through its admin setting; restore the previous value when rejected.
+     *
+     * @param \admin_root $admintree The admin tree, built as the main admin.
+     * @param \stdClass $config The saved matrix row (plugin, config, value).
+     * @param bool $verbose Print the setting's name.
+     */
+    private static function apply_value(\admin_root $admintree, \stdClass $config, bool $verbose): void {
+        global $DB;
+
+        // A core setting needs a null plugin: set_config() with 'core' would write to config_plugins.
+        $config->plugin = ($config->plugin == 'core') ? null : $config->plugin;
+        $label = ($config->plugin ?? 'core') . '/' . $config->config;
+
+        if ($verbose) {
+            mtrace("set_config {$label} = " . \local_datacleaner\local\secrets::MASK);
+        }
+
+        // The stored row, not get_config(): a value forced in config.php hides what the database holds.
+        if ($config->plugin === null) {
+            $previous = $DB->get_field('config', 'value', ['name' => $config->config]);
+        } else {
+            $previous = $DB->get_field('config_plugins', 'value', ['plugin' => $config->plugin, 'name' => $config->config]);
+        }
+        set_config($config->config, $config->value, $config->plugin);
+
+        // A settings page keys each setting by its plugin and name joined with no separator;
+        // core settings have no plugin part.
+        $elementname = $config->plugin . $config->config;
+
+        $relevantobject = null;
+        foreach ($admintree->search($config->config) as $node) {
+            if ($node->page instanceof \admin_settingpage && isset($node->page->settings->$elementname)) {
+                $relevantobject = $node->page->settings->$elementname;
+                break;
+            }
+        }
+
+        if ($relevantobject === null || $relevantobject->plugin != $config->plugin) {
+            return;
+        }
+        if ($verbose) {
+            mtrace("write_setting {$label} = " . \local_datacleaner\local\secrets::MASK);
+        }
+        // Write the value just stored again through the setting, so its validation and any side
+        // effects of its write_setting() run. write_setting() takes the form's data, which get_setting()
+        // rebuilds from the stored value (a duration or a multicheckbox differs from it).
+        $errors = $relevantobject->write_setting($relevantobject->get_setting());
+        if ($errors != '') {
+            // The setting refused the value: leave what it had, not a value its validation rejects.
+            if ($previous === false) {
+                unset_config($config->config, $config->plugin);
+            } else {
+                set_config($config->config, $previous, $config->plugin);
+            }
+            // An error message may quote the value: name the setting only.
+            mtrace("write_setting {$label} reported an error; its previous value is kept.");
         }
     }
 }

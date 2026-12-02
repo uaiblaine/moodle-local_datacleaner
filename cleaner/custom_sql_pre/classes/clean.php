@@ -32,18 +32,14 @@ class clean extends \local_datacleaner\clean {
     const TASK = 'Custom SQL query in pre phase';
 
     /**
-     * Execute the cleaning process.
+     * Execute the cleaning process: run the SQL when config.php allows custom SQL, see
+     * {@see \local_datacleaner\clean::custom_sql_allowed()}.
      */
     public static function execute() {
-        global $DB;
-
-        $dryrun = (bool)self::$options['dryrun'];
-        $verbose = (bool)self::$options['verbose'];
-
-        $config = get_config('cleaner_custom_sql_pre');
-
-        if (isset($config->sql)) {
-            self::execute_sql($config->sql);
+        $sql = (string) get_config('cleaner_custom_sql_pre', 'sql');
+        if (trim($sql) === '' || !self::custom_sql_allowed()) {
+            return;
         }
+        self::execute_sql($sql);
     }
 }

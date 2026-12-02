@@ -26,6 +26,7 @@ define('CLI_SCRIPT', true);
 require_once(__DIR__ . '/../../../../../config.php');
 require_once($CFG->libdir . '/clilib.php');
 require_once($CFG->dirroot . '/local/datacleaner/cli/lib.php');
+require_once($CFG->dirroot . '/local/datacleaner/lib.php');
 
 // Now get cli options.
 [$options, $unrecognized] = cli_get_params(
@@ -74,11 +75,16 @@ if ($options['help']) {
 $options['dryrun'] = false;
 \local_datacleaner\clean::set_options(['dryrun' => false, 'verbose' => (bool) $options['verbose']]);
 
-// Exits on an unsafe site, see lib::get_unsafe_reasons(); --force skips only the stored production URL.
-if ($options['force']) {
-    print_message("--force: the check of the production URL saved in the database is skipped.\n", true);
-}
+// Exits on an unsafe site, see lib::get_unsafe_reasons(); --force skips only the stored production URL. The
+// safeguards decide before anything is printed through the log: a refused run writes nothing.
 safety_checks(false, false, $options['force']);
+// On the terminal only: run_wash() logs it once it holds the wash lock.
+if ($options['force']) {
+    echo "\033[1m--force: the check of the production URL saved in the database is skipped.\033[0m\n";
+}
+
+// The cleaner's output goes to clean.log as well, as in cli/clean.php.
+$CFG->mtrace_wrapper = 'local_datacleaner_mtrace_wrapper';
 
 // The same door as cli/clean.php: run_wash() checks again and holds the wash lock.
 $plugins = array_filter(
@@ -86,3 +92,5 @@ $plugins = array_filter(
     fn($plugin) => $plugin->name === 'environment_matrix'
 );
 \local_datacleaner\clean::run_wash($plugins, $options + ['filter' => 'environment_matrix']);
+
+\local_datacleaner\clean::log("Done.\n");

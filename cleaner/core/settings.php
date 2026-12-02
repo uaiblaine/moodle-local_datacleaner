@@ -36,3 +36,12 @@ $settings->add(
         1
     )
 );
+
+$settings->add(
+    new admin_setting_configcheckbox(
+        'cleaner_core/keepmessages',
+        new lang_string('keepmessages', 'cleaner_core'),
+        new lang_string('keepmessages_desc', 'cleaner_core'),
+        0
+    )
+);

@@ -344,7 +344,9 @@ class clean extends \local_datacleaner\clean {
         $prefix = $dryrun ? 'Would replace' : 'Replacing';
 
         if ($verbose) {
-            mtrace("{$prefix} '{$orig}' => '{$new}' in {$count} tables.");
+            $from = \local_datacleaner\lib::redact_url((string) $orig);
+            $to = \local_datacleaner\lib::redact_url((string) $new);
+            mtrace("{$prefix} '{$from}' => '{$to}' in {$count} tables.");
             mtrace("  config tables:   " . ($willconfig ? 'YES' : 'NO'));
             mtrace("  text/varchar:    " . ($willtext ? 'YES' : 'NO'));
             mtrace("  wysiwyg fields:  " . ($willwysiwyg ? 'YES' : 'NO'));

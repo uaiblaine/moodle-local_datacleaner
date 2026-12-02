@@ -60,6 +60,15 @@ final class every_entry_script_test extends \basic_testcase {
         ],
     ];
 
+    /** @var string[] The calls of the safeguards: the first one a door makes decides whether the run is refused. */
+    private const SAFEGUARD_CALLS = ['safety_checks', 'require_safe_to_wash'];
+
+    /**
+     * @var string[] Calls that write the wash log, the config log or a setting: a door makes none of them before
+     * the safeguards decide, since a refused run must write nothing.
+     */
+    private const LOG_CALLS = ['print_message', 'log', 'debug_info', 'set_config', 'add_to_config_log'];
+
     /** @var string[] The top-level files that are not web entries: libraries, settings and version files. */
     private const NOT_WEB_ENTRIES = ['lib.php', 'settings.php', 'version.php'];
 
@@ -76,7 +85,7 @@ final class every_entry_script_test extends \basic_testcase {
     private const WRITE_CALLS = [
         'set_config', 'unset_config', 'set_original_wwwroot', 'add_to_config_log', 'insert_record', 'insert_records',
         'update_record', 'delete_records', 'delete_records_select', 'set_field', 'set_field_select', 'execute',
-        'refresh_environments', 'purge_other_environments',
+        'refresh_environments', 'purge_other_environments', 'purge_orphan_values', 'save_submission',
     ];
 
     /**
@@ -248,6 +257,36 @@ final class every_entry_script_test extends \basic_testcase {
     }
 
     /**
+     * Every wash door of the tree: the members of the rule that the safeguards are checked.
+     *
+     * @return array List of [path relative to the plugin root].
+     */
+    public static function doors(): array {
+        $cases = [];
+        foreach (self::members() as [$name, $relative]) {
+            if ($name === 'doors_check_the_safeguards') {
+                $cases[$relative] = [$relative];
+            }
+        }
+        return $cases;
+    }
+
+    /**
+     * Does a source make one of the log calls before its first safeguard call?
+     *
+     * @param string $source PHP source.
+     * @return bool True when a log call comes first, or when there is a log call and no safeguard call.
+     */
+    private static function logs_before_the_safeguards(string $source): bool {
+        $log = self::first_call($source, self::LOG_CALLS);
+        if ($log === null) {
+            return false;
+        }
+        $check = self::first_call($source, self::SAFEGUARD_CALLS);
+        return $check === null || $log < $check;
+    }
+
+    /**
      * Every web entry of the tree: a top-level PHP file of the plugin or of a cleaner that is not a library,
      * settings or version file.
      *
@@ -279,6 +318,36 @@ final class every_entry_script_test extends \basic_testcase {
             self::makes_call($source, self::RULES[$name]['calls']),
             "{$relative} does not hold the rule '{$name}'; add the check, or exempt it with the reason."
         );
+    }
+
+    /**
+     * No wash door writes the log, the config log or a setting before the safeguards decide: print_message()
+     * and the --force notice write clean.log and a config log row, which a run refused on production must not.
+     *
+     * @param string $relative The door, relative to the plugin root.
+     */
+    #[DataProvider('doors')]
+    public function test_no_door_writes_before_the_safeguards(string $relative): void {
+        $source = file_get_contents(dirname(__DIR__) . '/' . $relative);
+        $this->assertNotNull(self::first_call($source, self::SAFEGUARD_CALLS), "{$relative} never checks the safeguards.");
+        $this->assertFalse(
+            self::logs_before_the_safeguards($source),
+            "{$relative} writes through the log before the safeguards decide; move the call after safety_checks()."
+        );
+    }
+
+    /**
+     * The scanner of the rule above sees a log call before the safeguards, and accepts one after (its control).
+     */
+    public function test_the_scanner_sees_a_log_call_before_the_safeguards(): void {
+        $early = "<?php\nif (\$force) {\n    print_message('--force');\n}\nsafety_checks(false);\nclean::log('x');\n";
+        $this->assertTrue(self::logs_before_the_safeguards($early));
+        $late = "<?php\nsafety_checks(false);\nif (\$force) {\n    print_message('--force');\n}\nclean::log('x');\n";
+        $this->assertFalse(self::logs_before_the_safeguards($late));
+        foreach (['clean::debug_info();', "set_config('a', 1);", "add_to_config_log('a', '', '', 'b');"] as $code) {
+            $this->assertTrue(self::logs_before_the_safeguards("<?php\n{$code}\nsafety_checks(false);\n"), $code);
+        }
+        $this->assertTrue(self::logs_before_the_safeguards("<?php\nclean::log('x');\n"));
     }
 
     /**

@@ -35,41 +35,63 @@ class clean extends \local_datacleaner\clean {
      * One raw LIKE pattern per non-empty line of the names and vals settings (% is a wildcard), so case
      * sensitivity follows the database.
      *
-     * @return array [$where, $params]: the patterns joined with OR, '' when both settings are empty.
+     * @return array [$where, $params]: the name patterns then the value patterns joined with OR, '' when both
+     *         settings are empty.
      */
     public static function get_where() {
+        [$namewhere, $nameparams] = self::get_name_where();
+        [$valuewhere, $valueparams] = self::get_value_where();
+        if ($namewhere && $valuewhere) {
+            return ["$namewhere OR $valuewhere", array_merge($nameparams, $valueparams)];
+        }
+        return $namewhere ? [$namewhere, $nameparams] : [$valuewhere, $valueparams];
+    }
 
+    /**
+     * The name patterns of {@see get_where()} on their own.
+     *
+     * The settings preview needs them apart from the value patterns: a row matched by its value alone tells
+     * something about the value, which may be a secret.
+     *
+     * @return array [$where, $params]: one "name LIKE ?" per pattern joined with OR, '' when there is none.
+     */
+    public static function get_name_where(): array {
+        return self::patterns_where('name', 'names');
+    }
+
+    /**
+     * The value patterns of {@see get_where()} on their own.
+     *
+     * @return array [$where, $params]: one "value LIKE ?" per pattern joined with OR, '' when there is none.
+     */
+    public static function get_value_where(): array {
+        return self::patterns_where('value', 'vals');
+    }
+
+    /**
+     * One LIKE condition on a column per non-empty line of a setting of this cleaner.
+     *
+     * @param string $column The column the patterns match (name or value).
+     * @param string $setting The setting holding the patterns (names or vals).
+     * @return array [$where, $params], '' when the setting holds no pattern.
+     */
+    private static function patterns_where(string $column, string $setting): array {
         // The settings may not be saved yet.
-        $config = get_config('cleaner_config');
+        $patterns = \local_datacleaner\lib::split_list(get_config('cleaner_config', $setting) ?: '');
 
         $where = '';
         $params = [];
-
-        $names = \local_datacleaner\lib::split_list($config->names ?? '');
-        foreach ($names as $name) {
-            $name = trim($name);
-            if (empty($name)) {
+        foreach ($patterns as $pattern) {
+            $pattern = trim($pattern);
+            if (empty($pattern)) {
                 continue;
             }
             if ($where) {
                 $where .= " OR ";
             }
-            $where .= " name LIKE ?";
-            $params[] = $name;
+            $where .= " {$column} LIKE ?";
+            $params[] = $pattern;
         }
-        $values = \local_datacleaner\lib::split_list($config->vals ?? '');
-        foreach ($values as $val) {
-            $val = trim($val);
-            if (empty($val)) {
-                continue;
-            }
-            if ($where) {
-                $where .= " OR ";
-            }
-            $where .= " value LIKE ?";
-            $params[] = $val;
-        }
-
         return [$where, $params];
     }
 

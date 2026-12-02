@@ -81,4 +81,21 @@ final class settings_skiplist_test extends \advanced_testcase {
         $this->assertStringContainsString('Kept course', $html);
         $this->assertStringNotContainsString('Unrelated course', $html);
     }
+
+    /**
+     * The list matches shortnames exactly, as the wash does: an underscore is no wildcard, so a course whose
+     * shortname only matches through one is not listed as kept. The named course is listed (the control).
+     */
+    public function test_skiplist_matches_shortnames_exactly(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->getDataGenerator()->create_course(['shortname' => 'k_1', 'fullname' => 'Named course']);
+        $this->getDataGenerator()->create_course(['shortname' => 'kX1', 'fullname' => 'Wildcard twin']);
+        set_config('courses', "k_1\n", 'cleaner_completion');
+
+        $html = $this->render_courses_setting();
+
+        $this->assertStringContainsString('Named course', $html);
+        $this->assertStringNotContainsString('Wildcard twin', $html);
+    }
 }

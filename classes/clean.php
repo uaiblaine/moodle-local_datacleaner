@@ -477,7 +477,12 @@ abstract class clean {
      * Each single-quoted literal becomes a bound parameter, see {@see split_sql()}. SQL built from
      * values goes through {@see execute_bound()} instead.
      *
+     * The verbose output, which reaches clean.log, the config log and the task log, prints each statement with
+     * its placeholders and never the parameters: SQL typed into a setting may carry a password in a literal.
+     * The split runs in a dry run too, so a statement {@see split_sql()} refuses is refused there as well.
+     *
      * @param  string $sql
+     * @throws \moodle_exception error:sqlversioncomment from {@see split_sql()}.
      */
     protected static function execute_sql($sql) {
         global $DB;
@@ -485,8 +490,11 @@ abstract class clean {
         $dryrun = (bool)self::$options['dryrun'];
         $verbose = (bool)self::$options['verbose'];
 
+        $statements = self::split_sql((string) $sql);
         if ($verbose) {
-            mtrace("Executing: {$sql}");
+            foreach ($statements as [$statement]) {
+                mtrace("Executing: {$statement}");
+            }
         }
 
         if ($dryrun) {
@@ -494,10 +502,43 @@ abstract class clean {
         }
 
         $transaction = $DB->start_delegated_transaction();
-        foreach (self::split_sql($sql) as [$statement, $params]) {
+        foreach ($statements as [$statement, $params]) {
             $DB->execute($statement, $params);
         }
         $transaction->allow_commit();
+    }
+
+    /**
+     * May the custom SQL cleaners run their SQL? Prints why not when they may not.
+     *
+     * The SQL is typed into a setting any holder of moodle/site:config can edit, and the post-wash task runs it
+     * from cron or from "Run now", so a second flag that only config.php can set is required on top of the
+     * wash flag, see {@see lib::is_custom_sql_allowed()}.
+     *
+     * @return bool
+     */
+    protected static function custom_sql_allowed(): bool {
+        if (lib::is_custom_sql_allowed()) {
+            return true;
+        }
+        mtrace(get_string(
+            self::is_dryrun() ? 'customsqlwouldrefuse' : 'customsqlrefused',
+            'local_datacleaner',
+            lib::CUSTOM_SQL_FLAG_KEY
+        ));
+        return false;
+    }
+
+    /**
+     * Does a wash keep the values saved for environments other than this site's?
+     *
+     * The one reader of the keepotherenvironments setting of the environment matrix and of the --reset option,
+     * for every cleaner that keeps values per environment. An absent setting keeps nothing.
+     *
+     * @return bool
+     */
+    public static function keeps_other_environments(): bool {
+        return empty(self::$options['reset']) && (bool) get_config('cleaner_environment_matrix', 'keepotherenvironments');
     }
 
     /**
@@ -506,17 +547,23 @@ abstract class clean {
      *
      * What the parser knows, so that a semicolon or quote inside it never splits or ends a statement early:
      * - `--` line comments and block comments (and `#` comments on MySQL and MariaDB), which are
-     *   dropped, so a `?` or `:name` in a comment cannot reach the placeholder count of the database layer;
-     * - single-quoted literals, with a doubled quote (`'it''s'` is the value it's) and, on MySQL and MariaDB
-     *   only, a backslash escape (`'it\'s'`);
-     * - double-quoted and backtick-quoted names, copied as they are;
+     *   dropped, so a `?` or `:name` in a comment cannot reach the placeholder count of the database layer.
+     *   On MySQL and MariaDB `--` opens a comment only before white space, a control character or the end
+     *   (`1--1` is arithmetic there); on PostgreSQL block comments nest, so a comment ends only where the
+     *   database ends it and no statement written inside one runs;
+     * - single-quoted literals, with a doubled quote (`'it''s'` is the value it's) and a backslash escape
+     *   (`'it\'s'`) on MySQL and MariaDB, and in PostgreSQL's `E'...'` literals;
+     * - double-quoted and backtick-quoted names, copied as they are (a backslash escapes only inside a MySQL
+     *   double-quoted string; a backtick name takes no escape);
      * - on PostgreSQL, dollar-quoted text (`$$ ... $$` and `$tag$ ... $tag$`), copied as it is.
      * A `?` or `:name` left inside a copied name or a dollar-quoted body is still seen by core, which refuses
-     * the statement when the placeholder count does not match. Empty statements are dropped.
+     * the statement when the placeholder count does not match. Empty statements are dropped. MySQL's executable
+     * comments (`/*! ... *\/`, `/*M! ... *\/`) run their body, so the SQL that holds one is refused.
      *
      * @param string $sql The SQL typed into a cleaner's setting.
      * @param string|null $dbfamily The database family ('mysql', 'postgres', ...); the site's when null.
      * @return array List of [statement, parameters].
+     * @throws \moodle_exception error:sqlversioncomment for a MySQL executable comment on MySQL and MariaDB.
      */
     public static function split_sql(string $sql, ?string $dbfamily = null): array {
         global $DB;
@@ -534,7 +581,9 @@ abstract class clean {
             $next = $i + 1 < $length ? $sql[$i + 1] : '';
 
             // A line comment runs to the end of the line, which stays.
-            if (($char === '-' && $next === '-') || ($mysql && $char === '#')) {
+            $dashes = $char === '-' && $next === '-'
+                && (!$mysql || $i + 2 >= $length || $sql[$i + 2] === ' ' || ctype_cntrl($sql[$i + 2]));
+            if ($dashes || ($mysql && $char === '#')) {
                 $end = strpos($sql, "\n", $i);
                 $i = $end === false ? $length : $end - 1;
                 continue;
@@ -542,18 +591,27 @@ abstract class clean {
 
             // A block comment is dropped and leaves a space, so the words around it do not join.
             if ($char === '/' && $next === '*') {
-                $end = strpos($sql, '*/', $i + 2);
-                $i = $end === false ? $length : $end + 1;
+                // MySQL and MariaDB run the body of an executable comment, which dropping it would hide.
+                if ($mysql && preg_match('/\G\/\*M?!/', $sql, $unused, 0, $i)) {
+                    throw new \moodle_exception('error:sqlversioncomment', 'local_datacleaner');
+                }
+                $i = self::block_comment_end($sql, $i, $postgres);
                 $current .= ' ';
                 continue;
             }
 
             if ($char === "'") {
+                // PostgreSQL's E'...' takes backslash escapes; the E leaves the statement with its literal.
+                $escaped = $mysql;
+                if ($postgres && preg_match('/(?:^|[^A-Za-z0-9_$\x80-\xff])[Ee]$/', $current)) {
+                    $escaped = true;
+                    $current = substr($current, 0, -1);
+                }
                 $value = '';
                 for ($i++; $i < $length; $i++) {
-                    if ($mysql && $sql[$i] === '\\' && $i + 1 < $length) {
+                    if ($escaped && $sql[$i] === '\\' && $i + 1 < $length) {
                         $i++;
-                        $value .= self::unescape_mysql($sql[$i]);
+                        $value .= $mysql ? self::unescape_mysql($sql[$i]) : self::unescape_postgres($sql, $i);
                         continue;
                     }
                     if ($sql[$i] === "'") {
@@ -575,7 +633,7 @@ abstract class clean {
                 $current .= $char;
                 for ($i++; $i < $length; $i++) {
                     $current .= $sql[$i];
-                    if ($mysql && $sql[$i] === '\\' && $i + 1 < $length) {
+                    if ($mysql && $char === '"' && $sql[$i] === '\\' && $i + 1 < $length) {
                         $i++;
                         $current .= $sql[$i];
                         continue;
@@ -623,6 +681,67 @@ abstract class clean {
     }
 
     /**
+     * The position of the last character of the block comment that opens at $start.
+     *
+     * PostgreSQL nests block comments: `/* a /* b *\/ c *\/` is one comment there, and reading it as ending at the
+     * first closer would run `c` as a statement. MySQL and MariaDB do not nest. A comment left open runs to the end.
+     *
+     * @param string $sql The SQL.
+     * @param int $start The position of the slash that opens the comment.
+     * @param bool $nested Whether comments nest (PostgreSQL).
+     * @return int The position of the closing slash, or of the last character when the comment is not closed.
+     */
+    private static function block_comment_end(string $sql, int $start, bool $nested): int {
+        $length = strlen($sql);
+        $depth = 0;
+        for ($i = $start; $i + 1 < $length; $i++) {
+            if ($sql[$i] === '/' && $sql[$i + 1] === '*') {
+                if ($depth === 0 || $nested) {
+                    $depth++;
+                }
+                $i++;
+                continue;
+            }
+            if ($sql[$i] === '*' && $sql[$i + 1] === '/') {
+                $depth--;
+                $i++;
+                if ($depth === 0) {
+                    return $i;
+                }
+            }
+        }
+        return $length - 1;
+    }
+
+    /**
+     * What a backslash escape inside a PostgreSQL E'...' literal stands for, moving $i to its last character.
+     *
+     * @param string $sql The SQL.
+     * @param int $i The position of the character after the backslash; moved to the last character of the escape.
+     * @return string The bytes the escape stands for: \b \f \n \r \t, an octal or \x hexadecimal byte, a \u or \U
+     *                code point in UTF-8, and any other character as itself (\' and \\ among them).
+     */
+    private static function unescape_postgres(string $sql, int &$i): string {
+        $simple = ['b' => "\x08", 'f' => "\f", 'n' => "\n", 'r' => "\r", 't' => "\t"];
+        if (isset($simple[$sql[$i]])) {
+            return $simple[$sql[$i]];
+        }
+        if (preg_match('/\G[0-7]{1,3}/', $sql, $match, 0, $i)) {
+            $i += strlen($match[0]) - 1;
+            return chr(octdec($match[0]) & 0xff);
+        }
+        if (preg_match('/\Gx([0-9A-Fa-f]{1,2})/', $sql, $match, 0, $i)) {
+            $i += strlen($match[0]) - 1;
+            return chr(hexdec($match[1]));
+        }
+        if (preg_match('/\G(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))/', $sql, $match, 0, $i)) {
+            $i += strlen($match[0]) - 1;
+            return (string) mb_chr(hexdec($match[1] !== '' ? $match[1] : $match[2]), 'UTF-8');
+        }
+        return $sql[$i];
+    }
+
+    /**
      * The character a MySQL backslash escape inside a single-quoted literal stands for.
      *
      * @param string $char The character after the backslash.
@@ -651,7 +770,8 @@ abstract class clean {
     /**
      * Log where, when and by whom this wash runs, and store it in the lastwash setting of local_datacleaner.
      *
-     * A dry run and a refused run print the same lines and write nothing.
+     * {@see run_wash()} calls it once it holds the wash lock, so a run refused for any reason leaves the log and
+     * lastwash of the wash that runs alone. A dry run and a refused run print the same lines and write nothing.
      */
     public static function debug_info() {
         global $CFG, $USER;
@@ -673,8 +793,7 @@ abstract class clean {
         }
 
         // Separate each run in the log file.
-        self::make_log_directory();
-        file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", str_repeat('=', 80) . "\n", FILE_APPEND);
+        self::append_to_log_file(str_repeat('=', 80) . "\n");
 
         self::log($context);
 
@@ -693,6 +812,27 @@ abstract class clean {
     }
 
     /**
+     * Append text to $CFG->dataroot/datacleaner/clean.log, creating it with the site's file permissions.
+     *
+     * file_put_contents() creates a file with the process umask, which may let every local user read a log that
+     * names hosts, database users and the statements a wash ran.
+     *
+     * @param string $text The text to append.
+     */
+    protected static function append_to_log_file(string $text): void {
+        global $CFG;
+        self::make_log_directory();
+        $file = "{$CFG->dataroot}/datacleaner/clean.log";
+        $created = !file_exists($file);
+        file_put_contents($file, $text, FILE_APPEND);
+        if ($created) {
+            // The log names the database host and user and the SQL run: no world bit, whatever the site grants
+            // its other files (core's default filepermissions is 0666).
+            chmod($file, $CFG->filepermissions & 0660);
+        }
+    }
+
+    /**
      * Log a message as developer debugging, to $CFG->dataroot/datacleaner/clean.log with a timestamp
      * on every line, and to the config changes log (first 100 characters).
      *
@@ -702,8 +842,6 @@ abstract class clean {
      * @param string $string
      */
     public static function log($string) {
-        global $CFG;
-
         debugging($string, DEBUG_DEVELOPER);
 
         if (self::is_dryrun() || self::$refused) {
@@ -716,8 +854,7 @@ abstract class clean {
         // Prefix every non-empty line with the timestamp.
         $stamped = preg_replace('/^(?=.)/m', $when . ' ', $string);
 
-        self::make_log_directory();
-        file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", $stamped, FILE_APPEND);
+        self::append_to_log_file($stamped);
 
         // The config changes report shows it on the washed site itself.
         add_to_config_log($when, '', substr($string, 0, 100), 'local_datacleaner');
@@ -765,6 +902,17 @@ abstract class clean {
         }
 
         try {
+            // Only now, under the lock: a run refused above (unsafe, or another wash running) must not write the
+            // separator, the context or lastwash into the log of the wash that holds the lock.
+            if (!$dryrun) {
+                self::debug_info();
+            }
+            if (!empty($options['force'])) {
+                self::log("--force: the check of the production URL saved in the database was skipped.\n");
+            }
+            if (!empty($options['filter'])) {
+                self::log("Filtering to ONLY run: {$options['filter']}\n");
+            }
             self::run_cleaners($plugins, $options, !empty($reasons));
         } finally {
             if ($lock) {
@@ -823,6 +971,14 @@ abstract class clean {
             mtrace("\n{$header}");
             mtrace("  [{$plugin->sortorder}] {$task}");
             mtrace($header);
+
+            // Without the cascade deletes the rows that depend on deleted courses and users stay, personal data
+            // included: say so loudly on every run, dry runs too (the decision is to warn, not to refuse).
+            $warning = $class->needs_cascade_delete() ? schema_add_cascade_delete::unsupported_warning() : null;
+            if ($warning !== null) {
+                $line = str_repeat('!', 60);
+                mtrace("{$line}\n  WARNING [{$plugin->name}]: {$warning}\n{$line}");
+            }
 
             if (is_null($cascade) && $class->needs_cascade_delete()) {
                 $cascade = new \local_datacleaner\schema_add_cascade_delete($options);

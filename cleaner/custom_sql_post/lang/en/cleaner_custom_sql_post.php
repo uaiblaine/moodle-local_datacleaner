@@ -27,5 +27,7 @@ $string['environmentsqlnote'] = 'Install <a href="https://github.com/catalyst/mo
 $string['pluginname'] = 'Execute custom database query at post-wash';
 $string['privacy:metadata'] = 'The cleaner custom post-wash database query plugin does not store any personal data.';
 $string['sql'] = 'SQL';
-$string['sql_desc'] = 'SQL to be executed at the end of post-wash on all environments.';
+$string['sql_desc'] = 'SQL to be executed at the end of post-wash on all environments. The SQL of this setting and of the per-environment settings runs only when config.php sets $CFG->local_datacleaner_allowcustomsql = true; the SQL saved for the other environments is deleted by the wash unless the environment matrix keeps the other environments\' values.';
+$string['sqlenvironment'] = 'SQL for \'{$a}\'';
 $string['sqlenvironment_desc'] = 'SQL to be executed at the end of post-wash only when running in this environment (<a href="{$a}">{$a}</a>).';
+$string['sqlenvironmenttext_desc'] = 'SQL to be executed at the end of post-wash only when running in this environment ({$a}).';

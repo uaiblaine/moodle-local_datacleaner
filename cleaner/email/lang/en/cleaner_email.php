@@ -30,6 +30,7 @@ $string['emailsuffix'] = 'Suffix append';
 $string['emailsuffix_desc'] = 'Append a suffix to all user addresses';
 $string['emailsuffixignore'] = 'Suffix ignore';
 $string['emailsuffixignore_desc'] = 'Do not append the suffix to these addresses. This is a regular expression, do not include the slashes.';
+$string['invalidregex'] = 'The database does not accept this regular expression.';
 $string['noemailever'] = 'No email ever';
 $string['noemailever_desc'] = 'Enable the setting $CFG->noemailever';
 $string['pluginname'] = 'Cleanup email';

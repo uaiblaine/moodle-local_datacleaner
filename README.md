@@ -49,7 +49,9 @@ What an administrator needs to know before installing it:
   `local_datacleaner/mismatch_threshold` (Mismatch threshold, a percentage) and
   `local_datacleaner/enable_postwash` (Enable postwash). The environment matrix has an options page with
   `cleaner_environment_matrix/keepotherenvironments` (Keep the other environments' values, off by
-  default). Each cleaner has its own settings page and an enabled flag (`cleaner_<name>/enabled`); a
+  default; the custom SQL cleaner follows it for its per-environment SQL). The users cleaner has
+  `cleaner_users/keepprofiledata` (Keep profile data of cleaned users, off by default) and the core cleaner
+  `cleaner_core/keepmessages` (Keep messages and notifications, off by default). Each cleaner has its own settings page and an enabled flag (`cleaner_<name>/enabled`); a
   cleaner whose flag is off does not run.
 - **Scheduled tasks.** `local_datacleaner\task\postwash` ("Data cleaner postwash task", 02:00 on
   Sundays) re-runs the post-wash cleaners on a washed site. It ships **disabled**. A post-wash run from
@@ -108,16 +110,27 @@ What an administrator needs to know before installing it:
   of the `lock_db` row whose `resourcekey` is `local_datacleaner_wash` (the database lock factory; with
   another factory, clear the resource `local_datacleaner_wash` the way that factory does).
 
-  **Secrets are masked** where the plugin shows or logs a setting: by name (password, secret, token,
-  `pw`, `pwd`, `key` as a word or an ending, API, private, client and access keys, salt, credential) and by
-  shape (PEM blocks, JSON web tokens, an address carrying a password, long tokens). URLs printed by the
-  wash and the matrix warning never carry a user or password.
+  **Secrets are masked** where the plugin shows or logs a setting, by one rule shared by the config
+  cleaner's preview and the environment matrix: a password setting of the admin tree, a name in core's
+  "Settings with passwords" list (`adminpresets/sensiblesettings`), a secret-looking name (password, secret,
+  token, `pw`, `pwd`, `key` or `keys` as a word or an ending, also followed by digits, API, private, client
+  and access keys, salt, credential, hmac, bearer, webhook, dsn) or a secret-looking value (PEM blocks,
+  JSON web tokens, `Bearer`/`Basic` credentials, `key=value` secrets of connection strings, an address
+  carrying a password or a secret query parameter, an encrypted `sodium:` value, long tokens). The config
+  cleaner's preview never lists a row that only its value pattern matched when that row is a secret, and
+  shows at most 200 rows per table. URLs printed by the wash, the settings pages and the matrix never carry
+  a user or password, and the SQL the wash logs shows `?` placeholders, never the quoted values.
 
-  The scripts are command-line only (there is no web interface that washes). Never set the `config.php`
-  flag on a production site or on a stack shared with others.
+  The wash runs from the command line, or as the post-wash scheduled task (cron, or "Run now" in the
+  scheduled task list) on a site that passes every safeguard. The custom SQL cleaners (pre and post wash)
+  also need `$CFG->local_datacleaner_allowcustomsql = true;` in `config.php`, so a web administrator of a
+  washable copy cannot run SQL of their own through the post-wash task. A run refused by a safeguard or by
+  another wash holding the lock writes nothing (no log line, config log row or `lastwash`). Never set the
+  `config.php` flags on a production site or on a stack shared with others.
 - **Personal data.** The plugin stores none (it declares a null privacy provider). It deletes and
-  scrambles personal data (users, grades, logs, completion, e-mail addresses, files) on the copy it
-  washes.
+  scrambles personal data (users, grades, logs, completion, e-mail addresses, files, messages, profile
+  fields) and removes credentials (web service tokens, MFA secrets, password hashes, OAuth 2 tokens and
+  client secrets) on the copy it washes.
 - **Several web nodes.** The `config.php` flag is per node: set it only on the nodes of the washed
   environment, and run the CLI on one node. The wash also deletes and replaces files under `$CFG->dataroot`
   (orphaned, cached, temporary and backup files, placeholder files and the MUC configuration file), so
@@ -159,7 +172,8 @@ the database to another environment where it can be washed. There are multiple
 levels of safeguards in place to ensure this never gets run in production,
 which would of course be catastrophic:
 
-* It can only be run from the CLI. There is no GUI.
+* It runs from the CLI, or as the post-wash scheduled task on a copy that passes every safeguard.
+  There is no web page that washes; custom SQL needs a second `config.php` flag.
 * We store the hostname in the cleaning configuration data. If the hostname
   matches production, DataCleaner will not run. If this data is missing then
   it will not run.
@@ -202,6 +216,22 @@ $CFG->local_datacleaner_allowexecution = true;
 You have to add the config item above to your config.php in each of the environments you
 want the cleaner to run. DO NOT add that config setting to a Production environment!
 
+```php
+$CFG->local_datacleaner_allowcustomsql = true;
+```
+
+Add this one as well where the "Execute custom database query" cleaners (pre and post wash) must run:
+without it they run no SQL and the wash says why. Sites upgrading from an earlier version that use those
+cleaners must add it.
+
+The post-wash SQL cleaner keeps one SQL text per Environment bar environment, under a key made of the
+environment's name and a short hash of it, so two names that differ only in punctuation or accents never
+share one. Upgrading renames an older key only when a single environment maps to it; a key several
+environments shared is left as it was and the upgrade prints it (read it with `admin/cli/cfg.php`). At the
+end of a wash the SQL of the other environments is deleted, unless the matrix keeps the other environments'
+values (`--reset` deletes it anyway). The SQL is split on semicolons outside quotes and comments; MySQL
+executable comments (`/*! */`) are refused.
+
 There are multiple 'cleaners' which process different types of data in Moodle.
 Each one can be enabled individually and may have additional config settings.
 
@@ -215,7 +245,11 @@ Enable the sub-plugin options to clean the corresponding data area.
 
 #### Cleanup core:
 
-Enable this sub-plugin to clean core configuration settings.
+Enable this sub-plugin to clean core configuration settings. It also removes the site's OAuth 2 access
+tokens and blanks the system account refresh tokens and the OAuth 2 issuers' client secrets (reconnect the
+OAuth 2 services on the copy), and, unless "Keep messages and notifications" is on, empties messages,
+notifications and individual and self conversations (a group's conversation keeps its members). A dry run
+prints row counts per table, never values.
 
 #### Cron cleaner:
 
@@ -238,6 +272,10 @@ Enable to truncate the standard log table.
 
 This will remove users who have not logged in for a specific number of days. This has its own Settings page.
 
+Removing users and removing courses rely on cascade deletes the wash adds on PostgreSQL only. On MySQL and
+MariaDB they delete the user and course rows and leave the rows that depend on them, personal data included;
+both cleaners warn about it on their settings page and when they run.
+
 #### Remove courses:
 
 Remove courses older than a specific number of days and/or in specific categories. This has its own Settings page.
@@ -245,6 +283,13 @@ Remove courses older than a specific number of days and/or in specific categorie
 #### Scramble user data:
 
 Enable this sub-plugin to anonymise user data. This has its own Settings page.
+
+For the cleaned users only (never site administrators or the users kept by name), it always removes their
+web service and REST tokens, private keys, mobile devices, MFA factors and secrets, password history and reset
+requests, linked OAuth 2 logins, OAuth 2 and backpack tokens, and blanks their confirmation secret. Unless
+"Keep profile data of cleaned users" is on, it also removes their custom profile field values, profile picture
+description and pending email change. Scrambled accounts never receive a kept user's alternate names,
+department, institution, address or city. A dry run prints row counts per table, never values.
 
 #### Clean grades:
 
@@ -260,8 +305,9 @@ Clean orphaned files or replace with a generic file for the specific file type.
 
 #### Cleanup email:
 
-When a suffix has been configured in the settings, this will append that value to all emails.
-There is also a regular expression field that will ignore users when appending the suffix.
+When a suffix has been configured in the settings, this will append that value to all emails (`.invalid`
+when the setting is missing). There is also a regular expression field that will ignore users when appending
+the suffix; it is checked against the database when saved. A setting left empty never unsets core's own.
 
 Also this will allow you to configure following Moodle settings:
  - noemailever
@@ -285,7 +331,10 @@ are not redacted on the page; the wash output never prints a value.
 At the end of every wash, the values saved for the other environments are deleted from the washed copy
 (all of them when no environment has the copy's URL), unless "Keep the other environments' values" is on
 in the matrix options. When the Environment bar has environments the matrix does not list yet, the matrix
-page offers a button to update them.
+page offers a button to update them. Values saved for environments removed from the Environment bar are
+counted on the matrix page and can be deleted there. Saves and that deletion are recorded in the config
+changes report by setting name and environment id, never by value. Off production, a password forced in
+`config.php` is never shown or prefilled, and is found by its name only.
 
 A CLI script exists to run the Environment matrix cleaner as a standalone operation.
 

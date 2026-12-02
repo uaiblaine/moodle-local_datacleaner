@@ -537,4 +537,244 @@ final class matrix_test extends advanced_testcase {
         $this->run_cleaner(['reset' => false]);
         $this->assertSame('herevalue', get_config(self::NON_TREE_PLUGIN, 'unittestvalue'));
     }
+
+    /**
+     * Off production a password forced in config.php is matched by its name only and gets an empty prefill;
+     * on production it is redacted.
+     */
+    public function test_search_forced_password(): void {
+        global $CFG;
+        $this->set_production(false);
+        $CFG->config_php_settings[self::CORE_SECRET] = 'forcedpw123';
+        $CFG->{self::CORE_SECRET} = 'forcedpw123';
+
+        $result = matrix::search(self::CORE_SECRET);
+        $this->assertSame('', $result['core'][self::CORE_SECRET]->value);
+        $this->assertArrayNotHasKey(self::CORE_SECRET, matrix::search('forcedpw123')['core'] ?? []);
+
+        $this->set_production(true);
+        $this->assertSame(matrix::REDACTED, matrix::search(self::CORE_SECRET)['core'][self::CORE_SECRET]->value);
+
+        // Control: the same setting stored in the database stays editable off production.
+        unset($CFG->config_php_settings[self::CORE_SECRET]);
+        unset($CFG->{self::CORE_SECRET});
+        $this->set_production(false);
+        $this->assertSame(self::SECRET, matrix::search(self::CORE_SECRET)['core'][self::CORE_SECRET]->value);
+    }
+
+    /**
+     * A setting outside the admin tree that is already in the matrix is listed only under the saved items.
+     */
+    public function test_search_non_tree_saved_row_not_displayed_twice(): void {
+        $this->set_production(false);
+        set_config('unittestdup', 'dupvalue', self::NON_TREE_PLUGIN);
+        $configitems = [self::NON_TREE_PLUGIN => ['unittestdup' => [self::ENV_ID => (object) ['value' => 'x']]]];
+
+        $this->assertFalse(matrix::search('unittestdup', $configitems)[self::NON_TREE_PLUGIN]['unittestdup']->display);
+        // Control: not saved yet, it is a search result.
+        $this->assertTrue(matrix::search('unittestdup')[self::NON_TREE_PLUGIN]['unittestdup']->display);
+    }
+
+    /**
+     * On production a value the shared rule calls secret is redacted: an encrypted value, a setting of the
+     * admin presets list.
+     */
+    public function test_redacts_through_the_shared_rule(): void {
+        \local_datacleaner\local\secrets::reset_caches();
+        $this->set_production(true);
+        set_config('sensiblesettings', 'unittestsens@@none', 'adminpresets');
+
+        $this->assertSame(matrix::REDACTED, matrix::redact_value('sodium:c2hvcnQ=', self::CORE_NON_SECRET, 'core'));
+        $this->assertSame(matrix::REDACTED, matrix::redact_value('plainvalue', 'unittestsens', 'core'));
+        // Control: an ordinary value of an ordinary setting.
+        $this->assertSame('plainvalue', matrix::redact_value('plainvalue', 'unittestother', 'core'));
+    }
+
+    /**
+     * Saved values of environments local_envbar no longer has are counted and purged, with a config log row
+     * naming the environment ids; nothing is purged without local_envbar or without a known environment.
+     */
+    public function test_purge_orphan_values(): void {
+        global $CFG, $DB;
+        $this->set_production(false);
+        $here = $this->setup_environments('herevalue');
+        $DB->insert_record('cleaner_environment_matrixd', [
+            'envid' => 999, 'plugin' => self::NON_TREE_PLUGIN, 'config' => 'unittestvalue', 'value' => 'orphanvalue',
+        ]);
+        $total = $DB->count_records('cleaner_environment_matrixd');
+
+        // Without local_envbar.
+        \core\di::set(\local_datacleaner\local\envbar::class, new \local_datacleaner\local\envbar());
+        $this->assertSame(0, matrix::count_orphan_values());
+        $this->assertSame(0, matrix::purge_orphan_values());
+        // With local_envbar but no environment.
+        $this->set_envbar(self::PROD_URL, []);
+        $this->assertSame(0, matrix::count_orphan_values());
+        $this->assertSame(0, matrix::purge_orphan_values());
+        $this->assertSame($total, $DB->count_records('cleaner_environment_matrixd'));
+        $this->assertSame(0, $DB->count_records('config_log', ['name' => 'matrix_orphans_purged']));
+
+        // Control: with the environments, the row of environment 999 goes.
+        $this->set_envbar(self::PROD_URL, [
+            (object) ['showtext' => 'This copy', 'matchpattern' => $CFG->wwwroot],
+            (object) ['showtext' => 'Other', 'matchpattern' => 'https://other.example.com'],
+        ]);
+        $this->assertSame(1, matrix::count_orphan_values());
+        $this->assertSame(1, matrix::purge_orphan_values());
+        $this->assertSame($total - 1, $DB->count_records('cleaner_environment_matrixd'));
+        $this->assertSame(0, $DB->count_records('cleaner_environment_matrixd', ['envid' => 999]));
+        $this->assertGreaterThan(0, $DB->count_records('cleaner_environment_matrixd', ['envid' => $here]));
+        $log = $DB->get_record('config_log', ['name' => 'matrix_orphans_purged'], '*', MUST_EXIST);
+        $this->assertStringContainsString('999', $log->value);
+        $this->assertStringNotContainsString('orphanvalue', $log->value . $log->oldvalue);
+    }
+
+    /**
+     * A save writes the environments the page shows only, and logs each change by name and environment id,
+     * never by value.
+     */
+    public function test_save_submission(): void {
+        global $DB;
+        $this->set_production(false);
+        $here = $this->setup_environments('herevalue');
+        $DB->delete_records('cleaner_environment_matrixd');
+        $DB->delete_records('config_log');
+
+        $data = (object) [
+            'selected' => [self::NON_TREE_PLUGIN => ['unittestsaved' => '1']],
+            'config' => [self::NON_TREE_PLUGIN => ['unittestsaved' => [$here => 'savedsecret', 999 => 'strayvalue']]],
+        ];
+        matrix::save_submission($data, []);
+
+        // An environment the page does not show is not written.
+        $this->assertSame(0, $DB->count_records('cleaner_environment_matrixd', ['envid' => 999]));
+        // Control: the environment it shows is.
+        $row = $DB->get_record('cleaner_environment_matrixd', ['envid' => $here], '*', MUST_EXIST);
+        $this->assertSame('savedsecret', $row->value);
+        $log = $DB->get_record('config_log', ['name' => 'matrix_value_added'], '*', MUST_EXIST);
+        $this->assertStringContainsString(self::NON_TREE_PLUGIN . '/unittestsaved', $log->value);
+        $this->assertStringNotContainsString('savedsecret', $log->value . $log->oldvalue);
+
+        // Saving the same value again changes and logs nothing.
+        matrix::save_submission($data, []);
+        $this->assertSame(1, $DB->count_records('config_log'));
+
+        $data->config[self::NON_TREE_PLUGIN]['unittestsaved'][$here] = 'newsecret';
+        matrix::save_submission($data, []);
+        $this->assertSame(1, $DB->count_records('config_log', ['name' => 'matrix_value_changed']));
+
+        $data->selected[self::NON_TREE_PLUGIN]['unittestsaved'] = '0';
+        matrix::save_submission($data, []);
+        $this->assertSame(0, $DB->count_records('cleaner_environment_matrixd'));
+        $this->assertSame(1, $DB->count_records('config_log', ['name' => 'matrix_value_deleted']));
+        foreach ($DB->get_records('config_log') as $entry) {
+            $this->assertStringNotContainsString('secret', $entry->value . $entry->oldvalue);
+        }
+    }
+
+    /**
+     * Save a value for a core admin setting in this site's environment.
+     *
+     * @param string $name The setting.
+     * @param string $value The value.
+     */
+    private function save_core_value(string $name, string $value): void {
+        global $DB;
+        $here = $this->setup_environments('herevalue');
+        $DB->insert_record('cleaner_environment_matrixd', [
+            'envid' => $here, 'plugin' => 'core', 'config' => $name, 'value' => $value,
+        ]);
+    }
+
+    /**
+     * A dry run writes nothing and leaves the user as it was; a real run writes and switches back to the user.
+     */
+    public function test_apply_restores_the_user_and_writes_nothing_in_dry_run(): void {
+        global $USER;
+        $this->set_production(false);
+        set_config('minpasswordlength', 8);
+        $this->save_core_value('minpasswordlength', '12');
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $this->run_cleaner(['dryrun' => true]);
+        $this->assertSame('8', get_config('core', 'minpasswordlength'));
+        $this->assertSame((int) $user->id, (int) $USER->id);
+
+        // Control: a real run writes, as the administrator, and gives the user back.
+        $this->run_cleaner([]);
+        $this->assertSame('12', get_config('core', 'minpasswordlength'));
+        $this->assertSame((int) $user->id, (int) $USER->id);
+    }
+
+    /**
+     * A value the admin setting rejects leaves the previous value, or no value when there was none.
+     */
+    public function test_apply_restores_a_rejected_value(): void {
+        $this->set_production(false);
+        set_config('minpasswordlength', 8);
+        $this->save_core_value('minpasswordlength', 'notanumber');
+
+        $output = $this->run_cleaner([]);
+        $this->assertSame('8', get_config('core', 'minpasswordlength'));
+        $this->assertStringNotContainsString('notanumber', $output);
+
+        unset_config('minpasswordlength');
+        $this->run_cleaner([]);
+        $this->assertFalse(get_config('core', 'minpasswordlength'));
+    }
+
+    /**
+     * The environment header shows each environment's address without its user and password.
+     */
+    public function test_form_header_redacts_credentials(): void {
+        $environments = [5 => (object) ['id' => 5, 'environment' => 'Copy', 'wwwroot' => 'https://user:s3cr3tpw@copy.example.com']];
+        // The header row is drawn above a list, so the form needs a saved row.
+        $configitems = ['unittest_plug' => ['cfg' => [
+            5 => (object) ['plugin' => 'unittest_plug', 'config' => 'cfg', 'value' => 'v', 'envid' => 5],
+        ]]];
+        $url = new \moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
+        $form = new \cleaner_environment_matrix\form\matrix($url, [
+            'searchitems' => [],
+            'configitems' => $configitems,
+            'environments' => $environments,
+            'search' => '',
+        ]);
+        $html = $form->render();
+        $this->assertStringNotContainsString('s3cr3tpw', $html);
+        $this->assertStringContainsString('copy.example.com', $html);
+    }
+
+    /**
+     * Two plugins with a setting of the same name get a row each, each with its own help button.
+     */
+    public function test_form_rows_of_same_name_in_two_plugins(): void {
+        global $CFG;
+        $CFG->forced_plugin_settings['unittest_plugb']['samename'] = 'forced';
+        $environments = [5 => (object) ['id' => 5, 'environment' => 'Copy', 'wwwroot' => 'https://copy.example.com']];
+        $configitems = [];
+        foreach (['unittest_pluga', 'unittest_plugb'] as $plugin) {
+            $configitems[$plugin]['samename'][5] = (object) [
+                'plugin' => $plugin, 'config' => 'samename', 'value' => 'v', 'envid' => 5,
+            ];
+        }
+        $url = new \moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
+        $form = new \cleaner_environment_matrix\form\matrix($url, [
+            'searchitems' => [],
+            'configitems' => $configitems,
+            'environments' => $environments,
+            'search' => '',
+        ]);
+        $html = $form->render();
+
+        $a = strpos($html, 'unittest_pluga | samename');
+        $b = strpos($html, 'unittest_plugb | samename');
+        $this->assertNotFalse($a);
+        $this->assertNotFalse($b);
+        $this->assertLessThan($b, $a);
+        $help = get_string('helpprefix2', '', get_string('configuration', 'cleaner_environment_matrix'));
+        // Only the forced setting of the second plugin has a help button, beside its own row.
+        $this->assertStringNotContainsString($help, substr($html, $a, $b - $a));
+        $this->assertStringContainsString($help, substr($html, $b));
+    }
 }

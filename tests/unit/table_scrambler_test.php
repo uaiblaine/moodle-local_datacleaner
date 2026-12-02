@@ -28,6 +28,22 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversClass(table_scrambler::class)]
 final class table_scrambler_test extends advanced_testcase {
     /**
+     * Drop the temporary tables a failed test left behind; the reset after a test does not, and the next test
+     * could not create them again.
+     */
+    protected function tearDown(): void {
+        global $DB;
+
+        $dbmanager = $DB->get_manager();
+        foreach (['test_names', 'tmp_first', 'tmp_last'] as $name) {
+            if ($dbmanager->table_exists($name)) {
+                $dbmanager->drop_table(new xmldb_table($name));
+            }
+        }
+        parent::tearDown();
+    }
+
+    /**
      * Data provider for test_it_creates_sorted_temporary_tables.
      *
      * @return array
@@ -77,7 +93,7 @@ final class table_scrambler_test extends advanced_testcase {
      */
     public static function provider_for_it_scrambles_names(): array {
         return [
-            ['', [
+            [null, [
                 ['id' => '1', 'first' => 'David', 'last' => 'Jones'],
                 ['id' => '2', 'first' => 'Bill', 'last' => 'Smith'],
                 ['id' => '3', 'first' => 'David', 'last' => 'Hoobin'],
@@ -85,7 +101,7 @@ final class table_scrambler_test extends advanced_testcase {
                 ['id' => '5', 'first' => 'David', 'last' => 'Smith'],
                 ['id' => '6', 'first' => 'Bill', 'last' => 'Hoobin'],
             ]],
-            ['3,4,5,6', [
+            [[3, 4, 5, 6], [
                 ['id' => '1', 'first' => 'David', 'last' => 'Smith'],
                 ['id' => '2', 'first' => 'Nicholas', 'last' => 'Hoobin'],
                 ['id' => '3', 'first' => 'David', 'last' => 'Hoobin'],
@@ -179,7 +195,7 @@ final class table_scrambler_test extends advanced_testcase {
     /**
      * Tests that the names are scrambled only for the records with the provided ids.
      *
-     * @param string|null $except Comma-separated list of IDs to scramble; if null or empty, all IDs are scrambled.
+     * @param int[]|null $except Ids of the rows to scramble; null scrambles every row.
      * @param array $expected Expected table data after scrambling.
      * @return void
      */
@@ -191,9 +207,7 @@ final class table_scrambler_test extends advanced_testcase {
         $table = $this->create_test_data();
 
         $scrambler = new table_scrambler('test_names', ['first', 'last']);
-        if (!empty($except)) {
-            $scrambler->set_change_only_ids($except);
-        }
+        $scrambler->set_change_only_ids($except);
         $scrambler->execute();
 
         // Check if it was properly scrambled.
@@ -218,7 +232,7 @@ final class table_scrambler_test extends advanced_testcase {
 
         $table = $this->create_test_data();
         $scrambler = new table_scrambler('test_names', ['first', 'last']);
-        $scrambler->set_change_only_ids('3,4,5,6');
+        $scrambler->set_change_only_ids([3, 4, 5, 6]);
         $scrambler->set_restrict_values_to_changed_ids();
         $scrambler->execute();
 
@@ -261,7 +275,7 @@ final class table_scrambler_test extends advanced_testcase {
         }
 
         $scrambler = new table_scrambler('test_names', ['first', 'last']);
-        $scrambler->set_change_only_ids('1,2,3');
+        $scrambler->set_change_only_ids([1, 2, 3]);
         $scrambler->set_restrict_values_to_changed_ids();
         $scrambler->execute();
 
@@ -277,6 +291,98 @@ final class table_scrambler_test extends advanced_testcase {
         self::assertSame(66000, $DB->count_records('test_names'));
 
         $DB->get_manager()->drop_table($table);
+    }
+
+    /**
+     * Tests that the ids to change are cast to integers before they reach the SQL: an id carrying SQL changes
+     * only the row its integer part names.
+     *
+     * @return void
+     */
+    public function test_change_only_ids_are_integers(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        $table = $this->create_test_data();
+        $scrambler = new table_scrambler('test_names', ['first', 'last']);
+        $scrambler->set_change_only_ids(['3', '4 OR 1=1']);
+        $scrambler->execute();
+
+        $scrambled = $DB->get_records('test_names', null, 'id ASC');
+        // Rows outside 3 and 4 are unchanged.
+        self::assertSame('David', $scrambled[1]->first);
+        self::assertSame('Smith', $scrambled[1]->last);
+        self::assertSame('Sarah', $scrambled[6]->first);
+        // Control: row 4 was scrambled (Daniel Roperto becomes Bill Jones, as in provider_for_it_scrambles_names).
+        self::assertSame('Bill', $scrambled[4]->first);
+        self::assertSame('Jones', $scrambled[4]->last);
+
+        $DB->get_manager()->drop_table($table);
+    }
+
+    /**
+     * Tests that an empty list of ids changes nothing and never builds an empty IN list.
+     *
+     * @return void
+     */
+    public function test_empty_change_only_ids_change_nothing(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        $table = $this->create_test_data();
+        $before = $DB->get_records('test_names', null, 'id ASC');
+
+        $scrambler = new table_scrambler('test_names', ['first', 'last']);
+        $scrambler->set_change_only_ids([]);
+        $scrambler->set_restrict_values_to_changed_ids();
+        $scrambler->execute();
+
+        self::assertEquals($before, $DB->get_records('test_names', null, 'id ASC'));
+        // Control: null changes every row.
+        $scrambler->set_change_only_ids(null);
+        $scrambler->execute();
+        self::assertNotEquals($before, $DB->get_records('test_names', null, 'id ASC'));
+
+        $DB->get_manager()->drop_table($table);
+    }
+
+    /**
+     * Tests that the temporary tables are dropped when the scrambling fails, so a second run can create them.
+     *
+     * @return void
+     */
+    public function test_temporary_tables_dropped_when_scramble_fails(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        $table = $this->create_test_data();
+        $failing = new class ('test_names', ['first', 'last']) extends table_scrambler {
+            /**
+             * Fail after the temporary tables exist.
+             *
+             * @throws \coding_exception Always.
+             */
+            protected function scramble(): void {
+                throw new \coding_exception('scramble failed');
+            }
+        };
+        try {
+            $failing->execute();
+            self::fail('The scramble should have failed.');
+        } catch (\coding_exception $e) {
+            self::assertStringContainsString('scramble failed', $e->getMessage());
+        }
+
+        $dbmanager = $DB->get_manager();
+        self::assertFalse($dbmanager->table_exists('tmp_first'));
+        self::assertFalse($dbmanager->table_exists('tmp_last'));
+        // Control: a new run creates the tables again and scrambles.
+        $scrambler = new table_scrambler('test_names', ['first', 'last']);
+        $scrambler->set_change_only_ids([4]);
+        $scrambler->execute();
+        self::assertSame('Bill', $DB->get_field('test_names', 'first', ['id' => 4]));
+
+        $dbmanager->drop_table($table);
     }
 
     /**

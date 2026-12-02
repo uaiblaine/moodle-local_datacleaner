@@ -23,6 +23,9 @@
  */
 
 $string['cachedef_schema'] = 'Schema cache';
+$string['cascadeunsupported'] = 'On this database ({$a}) the data cleaner adds no cascade deletes: deleting courses or users removes their rows only, and leaves the rows that depend on them, personal data included. Only PostgreSQL removes those rows.';
+$string['customsqlrefused'] = 'Custom SQL not run: config.php does not set $CFG->{$a} = true;';
+$string['customsqlwouldrefuse'] = 'Would not run the custom SQL: config.php does not set $CFG->{$a} = true;';
 $string['disable'] = 'Disable';
 $string['enable'] = 'Enable';
 $string['enable_postwash'] = 'Enable postwash';
@@ -37,6 +40,7 @@ $string['error:originalwwwrootfromproduction'] = 'This is the production site: t
 $string['error:originalwwwrootinvalid'] = 'The production site URL must be an http or https address.';
 $string['error:originalwwwrootpinned'] = 'config.php sets the production site URL; it cannot be changed here.';
 $string['error:pinnedwwwrootinvalid'] = 'The production site URL that config.php sets ($CFG->local_datacleaner_original_wwwroot) is not an http or https address.';
+$string['error:sqlversioncomment'] = 'The SQL holds a MySQL executable comment (/*! ... */ or /*M! ... */), which the database would run while the data cleaner reads it as a comment. Write the statement without the comment markers.';
 $string['error:unsafetowash'] = 'The data wash refused to run: this site may be production. See the reasons in the output.';
 $string['error:washrunning'] = 'Another data wash is running on this site. Wait for it to finish. If none is running, a wash that was killed left its lock: the lock local_datacleaner_wash expires by itself a week after it was taken, or you can clear it at once by emptying the owner and expires columns of its row in the lock_db table (the database lock factory).';
 $string['errordeletingdir'] = '-- ERROR -- An error was encountered while deleting the directory: {$a}';

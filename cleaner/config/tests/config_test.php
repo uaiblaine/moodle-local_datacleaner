@@ -133,4 +133,108 @@ final class config_test extends advanced_testcase {
         // Control: a plain value is shown.
         $this->assertStringContainsString('unittestname1value', $html);
     }
+
+    /**
+     * Render the settings preview.
+     *
+     * @return string HTML
+     */
+    private function render_preview(): string {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $this->setAdminUser();
+        \local_datacleaner\local\secrets::reset_caches();
+        $setting = new \cleaner_config\admin_setting_preview('cleaner_config/preview', 'Preview', '');
+        return $setting->output_html(null);
+    }
+
+    /**
+     * The name and value patterns are read apart, and get_where() joins them as before: the wash deletes the
+     * same rows whatever the preview shows.
+     */
+    public function test_name_and_value_where(): void {
+        [$namewhere, $nameparams] = clean::get_name_where();
+        [$valuewhere, $valueparams] = clean::get_value_where();
+        $this->assertStringNotContainsString('value', $namewhere);
+        $this->assertStringNotContainsString('name', $valuewhere);
+        $this->assertSame($this->names, $nameparams);
+        $this->assertSame($this->values, $valueparams);
+        $this->assertSame(["$namewhere OR $valuewhere", array_merge($nameparams, $valueparams)], clean::get_where());
+
+        set_config('names', '', 'cleaner_config');
+        $this->assertSame([$valuewhere, $valueparams], clean::get_where());
+        set_config('vals', '', 'cleaner_config');
+        $this->assertSame(['', []], clean::get_where());
+    }
+
+    /**
+     * A row matched only by a value pattern is left out of the preview when its value is secret, by name,
+     * by shape or as core's encrypted value; matched by a name pattern it is listed, masked.
+     */
+    public function test_preview_hides_rows_matched_only_by_a_secret_value(): void {
+        set_config('names', '', 'cleaner_config');
+        set_config('vals', "unittestv%\nsodium:unittest%", 'cleaner_config');
+        set_config('unittestplainrow', 'unittestvisible');
+        set_config('unittestshaperow', 'unittestvAb12Cd34Ef56Gh78Ij90');
+        set_config('unittestbind_pw', 'unittestvshort');
+        set_config('unittestencrow', 'sodium:unittestzz', 'unittest_plugin');
+
+        $html = $this->render_preview();
+        // Control: a plain value matched by the value pattern is listed.
+        $this->assertStringContainsString('unittestplainrow', $html);
+        $this->assertStringContainsString('unittestvisible', $html);
+        foreach (['unittestshaperow', 'unittestbind_pw', 'unittestencrow'] as $name) {
+            $this->assertStringNotContainsString($name, $html);
+        }
+        $this->assertStringNotContainsString(\local_datacleaner\local\secrets::MASK, $html);
+
+        // Matched by name, the same rows are listed with their values masked.
+        set_config('names', "unittestshaperow\nunittestbind_pw\nunittestencrow", 'cleaner_config');
+        $html = $this->render_preview();
+        foreach (['unittestshaperow', 'unittestbind_pw', 'unittestencrow'] as $name) {
+            $this->assertStringContainsString($name, $html);
+        }
+        $this->assertStringNotContainsString('Ab12Cd34Ef56Gh78Ij90', $html);
+        $this->assertStringNotContainsString('unittestvshort', $html);
+        $this->assertStringNotContainsString('sodium:unittestzz', $html);
+    }
+
+    /**
+     * The preview masks a setting the admin presets list declares secret, though neither its name nor its value
+     * looks like one.
+     */
+    public function test_preview_masks_sensible_settings(): void {
+        set_config('names', 'unittestsens', 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        set_config('unittestsens', 'plainvalue');
+
+        set_config('sensiblesettings', 'unittestsens@@none', 'adminpresets');
+        $this->assertStringNotContainsString('plainvalue', $this->render_preview());
+
+        // Control: left out of the list, the value is shown.
+        set_config('sensiblesettings', 'unittestother@@none', 'adminpresets');
+        $this->assertStringContainsString('plainvalue', $this->render_preview());
+    }
+
+    /**
+     * Each table lists at most LIMIT rows and then says more match, without a number.
+     */
+    public function test_preview_caps_each_table(): void {
+        $limit = \cleaner_config\admin_setting_preview::LIMIT;
+        set_config('names', 'unittestcap%', 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        for ($i = 1; $i <= $limit; $i++) {
+            set_config(sprintf('unittestcap%04d', $i), 'v');
+        }
+
+        // Control: exactly the limit is listed in full, with no note.
+        $html = $this->render_preview();
+        $this->assertSame($limit, substr_count($html, '<td>unittestcap'));
+        $this->assertStringNotContainsString(get_string('previewmore', 'cleaner_config'), $html);
+
+        set_config(sprintf('unittestcap%04d', $limit + 1), 'v');
+        $html = $this->render_preview();
+        $this->assertSame($limit, substr_count($html, '<td>unittestcap'));
+        $this->assertStringContainsString(get_string('previewmore', 'cleaner_config'), $html);
+    }
 }

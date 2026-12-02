@@ -35,9 +35,6 @@ class matrix {
     /** @var string Placeholder displayed instead of secret or forced production values. */
     const REDACTED = secrets::MASK;
 
-    /** @var array|null Cache of secret settings, keyed by plugin then setting name. */
-    private static $secretsettings = null;
-
     /**
      * Is the admin setting a password type setting?
      *
@@ -45,81 +42,27 @@ class matrix {
      * @return bool
      */
     public static function is_password_setting($setting): bool {
-        return $setting instanceof \admin_setting_configpasswordunmask
-            || $setting instanceof \admin_setting_encryptedpassword;
+        return secrets::is_password_setting($setting);
     }
 
     /**
      * Returns the list of settings that contain secrets (passwords, keys, tokens, etc).
      *
-     * This is built from the password type settings in the admin tree and from the
-     * admin presets "sensible settings" list.
-     *
      * @return array Keyed by plugin ('core' for core settings), then setting name.
      */
     public static function get_secret_settings(): array {
-        global $CFG;
-
-        if (self::$secretsettings !== null) {
-            return self::$secretsettings;
-        }
-
-        $secrets = [];
-
-        // Settings flagged as sensitive by admin presets, in the format name@@plugin.
-        $sensible = get_config('adminpresets', 'sensiblesettings');
-        if (!empty($sensible)) {
-            foreach (explode(',', $sensible) as $entry) {
-                $parts = explode('@@', trim($entry));
-                if (count($parts) != 2 || $parts[0] === '') {
-                    continue;
-                }
-                [$name, $plugin] = $parts;
-                $plugin = ($plugin === '' || $plugin === 'none') ? 'core' : $plugin;
-                $secrets[$plugin][$name] = true;
-            }
-        }
-
-        // Password type settings from the admin tree.
-        require_once($CFG->libdir . '/adminlib.php');
-        self::collect_password_settings(admin_get_root(), $secrets);
-
-        self::$secretsettings = $secrets;
-        return $secrets;
+        return secrets::get_secret_settings();
     }
 
     /**
-     * Recursively collect password settings from an admin tree node.
-     *
-     * @param mixed $node An admin tree node.
-     * @param array $secrets Collected secrets, keyed by plugin then setting name.
-     */
-    private static function collect_password_settings($node, array &$secrets): void {
-        if ($node instanceof \admin_settingpage) {
-            foreach ((array) $node->settings as $setting) {
-                if (self::is_password_setting($setting)) {
-                    $plugin = empty($setting->plugin) ? 'core' : $setting->plugin;
-                    $secrets[$plugin][$setting->name] = true;
-                }
-            }
-        } else if ($node instanceof \admin_category && method_exists($node, 'get_children')) {
-            foreach ($node->get_children() as $child) {
-                self::collect_password_settings($child, $secrets);
-            }
-        }
-    }
-
-    /**
-     * Returns true if the setting holds a secret value.
+     * Returns true if the admin tree or the admin presets list declares the setting secret.
      *
      * @param string $configname
      * @param string $plugin
      * @return bool
      */
     public static function is_secret(string $configname, string $plugin): bool {
-        $plugin = empty($plugin) ? 'core' : $plugin;
-        $secrets = self::get_secret_settings();
-        return !empty($secrets[$plugin][$configname]);
+        return secrets::is_secret($configname, $plugin);
     }
 
     /**
@@ -154,8 +97,9 @@ class matrix {
     }
 
     /**
-     * Must this value of this setting be hidden: a production value of a secret or forced setting, or a
-     * production value shaped like a secret ({@see secrets::looks_secret()}), whatever the setting is called?
+     * Must this value of this setting be hidden: a production value of a forced setting, or a production value
+     * the shared rule calls secret ({@see secrets::is_secret_setting()}: name, admin tree, admin presets list,
+     * value shape)?
      *
      * @param mixed $value
      * @param string $configname
@@ -163,13 +107,13 @@ class matrix {
      * @return bool
      */
     public static function is_redacted($value, string $configname, string $plugin): bool {
-        return self::should_redact($configname, $plugin)
-            || (lib::is_production_site() && secrets::looks_secret($value));
+        return lib::is_production_site()
+            && (self::is_forced_value($configname, $plugin) || secrets::is_secret_setting($plugin, $configname, $value));
     }
 
     /**
-     * Redact a value if the setting is a secret or forced, or the value looks like a secret, on production.
-     * Empty values are left as is.
+     * Redact a value on production if the setting is forced or the shared rule calls it secret
+     * ({@see secrets::mask_setting()}). Empty values are left as is.
      *
      * @param mixed $value
      * @param string $configname
@@ -177,10 +121,28 @@ class matrix {
      * @return mixed
      */
     public static function redact_value($value, string $configname, string $plugin) {
-        if ($value === null || $value === false || $value === '') {
+        if ($value === null || $value === false || $value === '' || !lib::is_production_site()) {
             return $value;
         }
-        return self::is_redacted($value, $configname, $plugin) ? self::REDACTED : $value;
+        if (self::is_forced_value($configname, $plugin)) {
+            return self::REDACTED;
+        }
+        return secrets::mask_setting($plugin, $configname, $value);
+    }
+
+    /**
+     * Is the setting forced in config.php and a password type of the admin tree?
+     *
+     * Off production such a value is still this server's live password, which core's own settings page never
+     * shows; the matrix gives it an empty prefill instead of the mask, because the cell is an editable field
+     * whose content is saved.
+     *
+     * @param string $configname
+     * @param string $plugin
+     * @return bool
+     */
+    public static function is_forced_password(string $configname, string $plugin): bool {
+        return self::is_forced_value($configname, $plugin) && secrets::is_password_type($configname, $plugin);
     }
 
     /**
@@ -200,6 +162,23 @@ class matrix {
             }
         }
         return false;
+    }
+
+    /**
+     * The value a search result shows: empty for a password forced in config.php off production, else the value
+     * {@see redact_value()} gives.
+     *
+     * @param mixed $value The setting's value.
+     * @param string $configname
+     * @param string $plugin
+     * @param bool $forcedpassword Whether the setting is a password forced in config.php.
+     * @return mixed
+     */
+    private static function search_value($value, string $configname, string $plugin, bool $forcedpassword) {
+        if ($forcedpassword && !lib::is_production_site()) {
+            return '';
+        }
+        return self::redact_value($value, $configname, $plugin);
     }
 
     /**
@@ -247,8 +226,8 @@ class matrix {
      * Find the settings matching a search term, for adding them to the matrix.
      *
      * Searches the admin tree first (name, label, description, value or default), then the config_plugins
-     * rows other than 'version' by plugin, name or value. On production, a redacted setting matched only
-     * by its value is left out.
+     * rows other than 'version' by plugin, name or value. A setting whose value is hidden (on production a
+     * redacted one, anywhere a password forced in config.php) is left out when only its value matched.
      *
      * @param string $search
      * @param array $configitems Settings already in the matrix, as returned by get_matrix_data(); their
@@ -277,7 +256,9 @@ class matrix {
                 $record->name = $setting->name;
 
                 $value = get_config($record->plugin, $record->name);
-                $redact = self::is_redacted($value, $record->name, $record->plugin);
+                $forcedpassword = self::is_forced_value($record->name, $record->plugin)
+                    && secrets::is_password_setting($setting);
+                $redact = $forcedpassword || self::is_redacted($value, $record->name, $record->plugin);
 
                 // The admin search also matches on values, do not reveal that a redacted value matched.
                 if (
@@ -289,7 +270,7 @@ class matrix {
                     continue;
                 }
 
-                $record->value = self::redact_value($value, $record->name, $record->plugin);
+                $record->value = self::search_value($value, $record->name, $record->plugin, $forcedpassword);
 
                 $record->textarea = false;
                 $record->display = true;
@@ -341,16 +322,19 @@ class matrix {
 
             // Do not reveal that a redacted value matched the search term.
             $value = get_config($record->plugin, $record->name);
+            $forcedpassword = self::is_forced_password($record->name, $record->plugin);
             if (
-                self::is_redacted($value, $record->name, $record->plugin) &&
+                ($forcedpassword || self::is_redacted($value, $record->name, $record->plugin)) &&
                 !self::matches_non_value($search, [$record->name, $record->plugin])
             ) {
                 continue;
             }
 
-            $record->value = self::redact_value($value, $record->name, $record->plugin);
+            $record->value = self::search_value($value, $record->name, $record->plugin, $forcedpassword);
             $record->textarea = false;
-            $record->display = true;
+            // A setting already in the matrix is listed under the saved items, as in the admin tree loop above:
+            // shown twice, its row would post the same field names twice.
+            $record->display = !isset($configitems[$record->plugin][$record->name]);
             // Make sure we don't overwrite things that have already been added to the result array,
             // as they might have been created as admin_setting_configtextarea or admin_setting_confightmleditor,
             // and we won't be able to tell that here.
@@ -533,13 +517,7 @@ class matrix {
      * @return bool
      */
     public static function is_forced_value(string $configname, string $plugin): bool {
-        global $CFG;
-        if ($plugin == 'core' || empty($plugin)) {
-            return array_key_exists($configname, $CFG->config_php_settings);
-        } else {
-            return array_key_exists($plugin, $CFG->forced_plugin_settings) &&
-                   array_key_exists($configname, $CFG->forced_plugin_settings[$plugin]);
-        }
+        return secrets::is_forced_value($configname, $plugin);
     }
 
     /**
@@ -556,5 +534,135 @@ class matrix {
             return;
         }
         $DB->delete_records_select('cleaner_environment_matrixd', 'envid <> :envid', ['envid' => $keepenvid]);
+    }
+
+    /**
+     * The condition selecting saved values whose environment local_envbar no longer configures.
+     *
+     * Null without local_envbar or without any known environment: then every row would look orphaned (an
+     * Environment bar not configured yet, or environments not refreshed), and none may be purged for that.
+     *
+     * @return array|null [$select, $params] for cleaner_environment_matrixd.
+     */
+    private static function orphan_select(): ?array {
+        global $DB;
+
+        if (!self::environmentbar_exists()) {
+            return null;
+        }
+        $known = array_keys(self::filter_envbar_environments());
+        if (!$known) {
+            return null;
+        }
+        [$notin, $params] = $DB->get_in_or_equal($known, SQL_PARAMS_NAMED, 'env', false);
+        return ["envid {$notin}", $params];
+    }
+
+    /**
+     * How many saved values belong to environments local_envbar no longer configures?
+     *
+     * @return int 0 when {@see orphan_select()} cannot tell.
+     */
+    public static function count_orphan_values(): int {
+        global $DB;
+
+        $orphans = self::orphan_select();
+        if ($orphans === null) {
+            return 0;
+        }
+        return $DB->count_records_select('cleaner_environment_matrixd', $orphans[0], $orphans[1]);
+    }
+
+    /**
+     * Delete the saved values of environments local_envbar no longer configures, and record it in the config log.
+     *
+     * The log names the environment ids and the number of rows, never a value.
+     *
+     * @return int The number of rows deleted.
+     */
+    public static function purge_orphan_values(): int {
+        global $DB;
+
+        $orphans = self::orphan_select();
+        if ($orphans === null) {
+            return 0;
+        }
+        [$select, $params] = $orphans;
+        $count = $DB->count_records_select('cleaner_environment_matrixd', $select, $params);
+        if ($count === 0) {
+            return 0;
+        }
+        $envids = array_map('intval', $DB->get_fieldset_select('cleaner_environment_matrixd', 'DISTINCT envid', $select, $params));
+        sort($envids);
+        $DB->delete_records_select('cleaner_environment_matrixd', $select, $params);
+        add_to_config_log(
+            'matrix_orphans_purged',
+            null,
+            'envid ' . implode(',', $envids) . ': ' . $count . ' rows',
+            'cleaner_environment_matrix'
+        );
+        return $count;
+    }
+
+    /**
+     * Save a submission of the matrix form: write the values of ticked rows, delete those of unticked ones.
+     *
+     * Only environments local_envbar still configures are written, so a crafted post cannot create rows the page
+     * never shows. Each insert, change and deletion adds a config log row naming the setting and the
+     * environment id, never the value: matrix values are secrets copied from production.
+     *
+     * @param stdClass $data The form data, with selected[plugin][name] and config[plugin][name][envid].
+     * @param array $searchitems The search results the form was built with, by plugin then name.
+     */
+    public static function save_submission(stdClass $data, array $searchitems): void {
+        global $DB;
+
+        $known = self::filter_envbar_environments();
+        $select = $DB->sql_compare_text('config') . ' = ' . $DB->sql_compare_text(':config');
+        $select .= ' AND ' . $DB->sql_compare_text('plugin') . ' = ' . $DB->sql_compare_text(':plugin');
+        $select .= ' AND envid = :envid';
+
+        $selected = !empty($data->selected) ? $data->selected : [];
+        $config = !empty($data->config) ? $data->config : [];
+
+        foreach ($selected as $plugin => $configs) {
+            foreach ($configs as $name => $ticked) {
+                $plugin = (string) $plugin;
+                $name = (string) $name;
+                $envs = $config[$plugin][$name] ?? [];
+                foreach ($envs as $envid => $value) {
+                    // The production column (-1) is never saved, nor an environment the page does not show.
+                    if (!array_key_exists($envid, $known)) {
+                        continue;
+                    }
+                    $key = ['plugin' => $plugin, 'config' => $name, 'envid' => (int) $envid];
+                    $record = $DB->get_record_select('cleaner_environment_matrixd', $select, $key);
+                    $label = "{$plugin}/{$name} envid {$key['envid']}";
+
+                    if ($ticked != '1') {
+                        // An unticked row deletes the values saved for it.
+                        if ($record) {
+                            $DB->delete_records('cleaner_environment_matrixd', ['id' => $record->id]);
+                            add_to_config_log('matrix_value_deleted', null, $label, 'cleaner_environment_matrix');
+                        }
+                        continue;
+                    }
+
+                    $entry = $key + ['value' => (string) $value];
+                    // A row added from the search results records whether the setting uses a textarea.
+                    if (isset($searchitems[$plugin][$name])) {
+                        $entry['textarea'] = $searchitems[$plugin][$name]->textarea;
+                    }
+                    if (!$record) {
+                        $DB->insert_record('cleaner_environment_matrixd', $entry);
+                        add_to_config_log('matrix_value_added', null, $label, 'cleaner_environment_matrix');
+                    } else if ((string) $record->value !== $entry['value']) {
+                        $entry['id'] = $record->id;
+                        $DB->update_record('cleaner_environment_matrixd', $entry);
+                        add_to_config_log('matrix_value_changed', null, $label, 'cleaner_environment_matrix');
+                    }
+                }
+            }
+        }
     }
 }

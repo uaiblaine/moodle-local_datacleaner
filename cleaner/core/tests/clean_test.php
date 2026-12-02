@@ -52,7 +52,7 @@ final class clean_test extends \advanced_testcase {
 
         $output = $this->dry_run();
 
-        $this->assertMatchesRegularExpression('/- sessions\R/', $output);
+        $this->assertMatchesRegularExpression('/- sessions: \d+\R/', $output);
     }
 
     #[Group('baseline')]
@@ -66,7 +66,7 @@ final class clean_test extends \advanced_testcase {
 
         $output = $this->dry_run();
 
-        $this->assertMatchesRegularExpression('/- task_adhoc\R/', $output);
-        $this->assertMatchesRegularExpression('/- stats_daily\R/', $output);
+        $this->assertMatchesRegularExpression('/- task_adhoc: \d+\R/', $output);
+        $this->assertMatchesRegularExpression('/- stats_daily: \d+\R/', $output);
     }
 }

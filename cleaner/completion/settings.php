@@ -89,19 +89,16 @@ $table->head = [
 
 $config = get_config('cleaner_completion');
 
-// One shortname per line, whatever the line ending; the same split as the cleaner's.
+// One shortname per line, whatever the line ending; the same split and the same exact match as the cleaner's
+// (local_datacleaner\clean::get_courses()), so the list shows the courses the wash keeps and no other: a LIKE
+// would read _ and % as wildcards and ignore case, and list a course as kept that the wash cleans.
 $shortnames = \local_datacleaner\lib::split_list($config->courses ?? '');
+$where = '';
 $params = [];
-$conditions = [];
-foreach ($shortnames as $i => $name) {
-    $name = trim($name);
-    if (empty($name)) {
-        continue;
-    }
-    $conditions[] = $DB->sql_like('shortname', ':sn' . $i);
-    $params['sn' . $i] = $name;
+if ($shortnames) {
+    [$insql, $params] = $DB->get_in_or_equal($shortnames, SQL_PARAMS_NAMED, 'sn');
+    $where = 'c.shortname ' . $insql;
 }
-$where = implode(' OR ', $conditions);
 
 if ($where) {
     $itemstoignore = $DB->get_records_sql("SELECT c.id, c.fullname, c.category, ca.name

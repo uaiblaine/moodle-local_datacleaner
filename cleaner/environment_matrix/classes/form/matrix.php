@@ -86,7 +86,8 @@ class matrix extends moodleform {
 
         foreach ($environments as $eid => $env) {
             $site = $env->environment;
-            $root = $env->wwwroot;
+            // The header shows the address without the user and password a matchpattern may carry.
+            $root = \local_datacleaner\lib::redact_url((string) $env->wwwroot);
 
             $key = "environments[$eid]";
             $environmentheader[] = &$mform->createElement('text', $key, '', ['disabled']);
@@ -194,12 +195,13 @@ class matrix extends moodleform {
                 }
 
                 // Core's form templates print a group label unescaped, so the names are escaped here.
-                $mform->addGroup($group, "group_$configname", s($plugin . ' | ' . $configname), ' ', false);
+                $groupname = self::group_name($plugin, $configname);
+                $mform->addGroup($group, $groupname, s($plugin . ' | ' . $configname), ' ', false);
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);
 
                 if (!empty($notifications)) {
                     $mform->addHelpButton(
-                        "group_$configname",
+                        $groupname,
                         'configuration',
                         'cleaner_environment_matrix',
                         a: implode('<br>', $notifications)
@@ -280,13 +282,14 @@ class matrix extends moodleform {
 
                 // Core's form templates print a group label unescaped, so the names are escaped here.
                 $grouplabel = s($plugin . ' | ' . $configname);
-                $mform->addGroup($group, "group_$configname", $grouplabel, ' ', false);
+                $groupname = self::group_name($plugin, $configname);
+                $mform->addGroup($group, $groupname, $grouplabel, ' ', false);
 
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);
 
                 if (!empty($notifications)) {
                     $mform->addHelpButton(
-                        "group_$configname",
+                        $groupname,
                         'configuration',
                         'cleaner_environment_matrix',
                         a: implode('<br>', $notifications)
@@ -294,6 +297,21 @@ class matrix extends moodleform {
                 }
             }
         }
+    }
+
+    /**
+     * The name of a setting's row group, unique per plugin and setting.
+     *
+     * Two plugins may have settings of the same name: rows named after the setting alone would share a group
+     * name, and the second row's help button would attach to the first. The hash keeps the name a plain
+     * identifier whatever characters the plugin or the setting name hold.
+     *
+     * @param string $plugin
+     * @param string $configname
+     * @return string
+     */
+    private static function group_name(string $plugin, string $configname): string {
+        return 'group_' . sha1(json_encode([$plugin, $configname]));
     }
 
     /**

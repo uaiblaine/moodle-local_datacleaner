@@ -22,9 +22,22 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['keepprofiledata'] = 'Keep profile data of cleaned users';
+$string['keepprofiledata_desc'] = 'Whether the wash leaves the custom profile field values, the profile picture descriptions and the pending email address changes of the users it cleans as production had them.
+
+* Unticked (the default): those values are removed from every cleaned user.
+* Ticked: they stay; names, addresses and the other scrambled fields are cleaned all the same.
+* Either way, the web service and REST tokens, private keys, mobile devices, MFA factors, password history, password reset requests, linked OAuth 2 logins and OAuth 2 refresh tokens of cleaned users are removed.
+
+**Example**: leave it unticked for a copy handed to developers or a vendor; tick it for an internal copy where testers check a report built on a custom profile field.
+
+Site administrators (while "Keep site admins unmodified" is ticked) and the users in "Non site administrator usernames" are never cleaned, whatever this setting says.';
 $string['keepsiteadmins'] = 'Keep site admins unmodified';
 $string['keepsiteadmins_desc'] = 'Tick to avoid modifying site administrator accounts and data.';
 $string['keepusernames'] = 'Non site administrator usernames';
 $string['keepusernames_desc'] = 'A comma separated list of non site administrator usernames that should be untouched.';
 $string['pluginname'] = 'Scramble user data';
 $string['privacy:metadata'] = 'The cleaner users plugin does not store any personal data.';
+$string['willclearrows'] = 'Removing the credentials, secrets and profile data of the cleaned users...';
+$string['wouldclearrows'] = 'Would remove or blank these rows of the {$a} cleaned users:';
+$string['wouldscramble'] = 'Would scramble the names, institution, address and locale fields of {$a} users.';

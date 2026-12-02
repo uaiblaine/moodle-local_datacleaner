@@ -18,8 +18,9 @@ namespace cleaner_core;
 
 /**
  * Data cleaner class for core: empties a fixed list of core tables (sessions, events, adhoc tasks,
- * messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*) and can empty the MUC configuration
- * directory ($CFG->dataroot/muc).
+ * legacy messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*), removes the site's OAuth 2
+ * credentials, empties the messaging tables unless keepmessages is ticked, and can empty the MUC
+ * configuration directory ($CFG->dataroot/muc).
  *
  * @package    cleaner_core
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -30,6 +31,40 @@ class clean extends \local_datacleaner\clean {
      * Name printed in the progress output of the wash.
      */
     const TASK = 'Cleaning core tables';
+
+    /**
+     * Site-level OAuth 2 credentials removed on every wash: [table, column to blank or null to delete the rows].
+     *
+     * Production's tokens and client secrets must not work from a copy. The issuers and system accounts stay, so
+     * an administrator of the copy can connect them again; core reads an empty refresh token as not connected.
+     * The users' own OAuth 2 rows are the users cleaner's, for the cleaned users only.
+     */
+    const SECRET_ROWS = [
+        ['oauth2_access_token', null],
+        ['oauth2_system_account', 'refreshtoken'],
+        ['oauth2_issuer', 'clientsecret'],
+    ];
+
+    /**
+     * Messaging rows removed unless keepmessages is ticked: [table, WHERE clause, '' for every row].
+     *
+     * The whole tables go, as with the legacy message tables above, because a conversation is shared: a kept
+     * administrator's thread with a cleaned user carries that user's words. A conversation core owns for an area
+     * (a group's, with a component) stays with its members, since core keeps it in step with the group and the
+     * copy's group messaging would otherwise stop; its messages go. The members go before their conversations,
+     * since their clause reads them.
+     */
+    const MESSAGE_ROWS = [
+        ['messages', ''],
+        ['message_user_actions', ''],
+        ['message_conversation_actions', ''],
+        ['message_email_messages', ''],
+        ['message_conversation_members', "conversationid IN (SELECT id FROM {message_conversations}
+                                                 WHERE COALESCE(component, '') = '')"],
+        ['message_conversations', "COALESCE(component, '') = ''"],
+        ['message_popup_notifications', ''],
+        ['notifications', ''],
+    ];
 
     /**
      * Execute the cleaning process.
@@ -76,12 +111,16 @@ class clean extends \local_datacleaner\clean {
 
         sort($tablelist);
 
+        // Only an explicit '1' keeps the messages; a missing row (settings never saved since the upgrade) empties them.
+        $keepmessages = (string) ($config->keepmessages ?? '') === '1';
+
         if (self::$options['dryrun']) {
-            // Printed regardless of the verbose option.
+            // Printed regardless of the verbose option; counts only, never a value.
             printf("%s\n", get_string('wouldtruncatetables', 'cleaner_core', count($tablelist)));
             foreach ($tablelist as $table) {
-                printf("\r   - %s\n", $table);
+                printf("\r   - %s: %d\n", $table, $DB->count_records($table));
             }
+            self::clear_rows($tables, $keepmessages, true);
 
             if ($deletemucfile) {
                 // There's only one file here.
@@ -94,6 +133,7 @@ class clean extends \local_datacleaner\clean {
                 printf("\r   - %s\n", $table);
                 $DB->delete_records($table);
             }
+            self::clear_rows($tables, $keepmessages, false);
 
             if ($deletemucfile) {
                 printf("%s\n", get_string('willdeletemuc', 'cleaner_core'));
@@ -104,5 +144,51 @@ class clean extends \local_datacleaner\clean {
         }
 
         printf("\n");
+    }
+
+    /**
+     * Remove the site's OAuth 2 credentials and, unless kept, the messaging rows; in a dry run print how many rows
+     * each table would lose (counts only, never a value) and write nothing.
+     *
+     * A table of a plugin the site uninstalled (message_popup) is skipped.
+     *
+     * @param array $tables The site's tables, from $DB->get_tables().
+     * @param bool $keepmessages Whether the rows of {@see MESSAGE_ROWS} stay.
+     * @param bool $dryrun Whether to count instead of writing.
+     */
+    private static function clear_rows(array $tables, bool $keepmessages, bool $dryrun): void {
+        global $DB;
+
+        printf("%s\n", get_string($dryrun ? 'wouldclearsecrets' : 'willclearsecrets', 'cleaner_core'));
+        foreach (self::SECRET_ROWS as [$table, $blank]) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            $select = $blank === null ? '' : $DB->sql_isnotempty($table, $blank, false, true);
+            $label = $blank === null ? $table : "{$table}.{$blank}";
+            if ($dryrun) {
+                printf("   - %s: %d\n", $label, $DB->count_records_select($table, $select));
+            } else if ($blank === null) {
+                $DB->delete_records_select($table, $select);
+            } else {
+                $DB->set_field_select($table, $blank, '', $select);
+            }
+        }
+
+        if ($keepmessages) {
+            printf("%s\n", get_string('messageskept', 'cleaner_core'));
+            return;
+        }
+        printf("%s\n", get_string($dryrun ? 'wouldclearmessages' : 'willclearmessages', 'cleaner_core'));
+        foreach (self::MESSAGE_ROWS as [$table, $select]) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            if ($dryrun) {
+                printf("   - %s: %d\n", $table, $DB->count_records_select($table, $select));
+            } else {
+                $DB->delete_records_select($table, $select);
+            }
+        }
     }
 }

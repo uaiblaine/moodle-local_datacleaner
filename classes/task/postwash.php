@@ -59,7 +59,6 @@ class postwash extends \core\task\scheduled_task {
             throw $error;
         }
 
-        clean::debug_info();
         mtrace(get_string('postwashrunning', 'local_datacleaner'));
         $plugins = cleaner::get_enabled_plugins_by_sortorder();
         clean::run_wash($plugins, [
