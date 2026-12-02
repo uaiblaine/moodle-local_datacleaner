@@ -23,6 +23,9 @@
  */
 
 $string['cachedef_schema'] = 'Cache de esquema';
+$string['cascadeunsupported'] = 'Neste banco de dados ({$a}) o limpador de dados não adiciona exclusões em cascata: excluir cursos ou usuários remove só as linhas deles e deixa as linhas que dependem deles, inclusive dados pessoais. Só o PostgreSQL remove essas linhas.';
+$string['customsqlrefused'] = 'SQL personalizado não executado: o config.php não define $CFG->{$a} = true;';
+$string['customsqlwouldrefuse'] = 'O SQL personalizado não seria executado: o config.php não define $CFG->{$a} = true;';
 $string['disable'] = 'Desativar';
 $string['enable'] = 'Ativar';
 $string['enable_postwash'] = 'Ativar o pós-lavagem';
@@ -37,6 +40,7 @@ $string['error:originalwwwrootfromproduction'] = 'Este é o site de produção: 
 $string['error:originalwwwrootinvalid'] = 'A URL do site de produção precisa ser um endereço http ou https.';
 $string['error:originalwwwrootpinned'] = 'O config.php define a URL do site de produção; ela não pode ser alterada aqui.';
 $string['error:pinnedwwwrootinvalid'] = 'A URL do site de produção definida no config.php ($CFG->local_datacleaner_original_wwwroot) não é um endereço http ou https.';
+$string['error:sqlversioncomment'] = 'O SQL contém um comentário executável do MySQL (/*! ... */ ou /*M! ... */), que o banco de dados executaria enquanto o limpador de dados o lê como comentário. Escreva a instrução sem os marcadores de comentário.';
 $string['error:unsafetowash'] = 'A limpeza de dados se recusou a rodar: este site pode ser o de produção. Veja os motivos na saída.';
 $string['error:washrunning'] = 'Outra limpeza de dados está em execução neste site. Aguarde o fim dela. Se nenhuma estiver rodando, uma limpeza interrompida deixou a trava: a trava local_datacleaner_wash expira sozinha uma semana depois de criada, ou você pode liberá-la na hora esvaziando as colunas owner e expires da linha dela na tabela lock_db (fábrica de travas do banco de dados).';
 $string['errordeletingdir'] = '-- ERRO -- Ocorreu um erro ao excluir o diretório: {$a}';

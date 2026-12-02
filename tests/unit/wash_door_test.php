@@ -98,6 +98,8 @@ final class wash_door_test extends advanced_testcase {
             clean::run_wash($this->plugins($sortorder), $options);
         } finally {
             $output = ob_get_clean();
+            // A real run logs its context through debugging(), which the tests do not assert.
+            $this->resetDebugging();
         }
         return $output;
     }
@@ -183,6 +185,59 @@ final class wash_door_test extends advanced_testcase {
     }
 
     /**
+     * A safe run refused because another wash holds the lock writes nothing: no lastwash, no clean.log line and
+     * no config log row, so the running wash's log and lastwash stay its own. The same run with the lock free
+     * writes all three (the control).
+     */
+    public function test_lock_refused_run_writes_nothing(): void {
+        global $CFG, $DB;
+        $this->make_safe_copy();
+        unset_config('lastwash', 'local_datacleaner');
+        $logs = $DB->count_records('config_log');
+        $CFG->lock_factory = '\\local_datacleaner\\refusing_lock_factory';
+
+        try {
+            $this->wash(['force' => true, 'filter' => 'datacleanerprobe']);
+            $this->fail('The wash did not wait for the lock.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('error:washrunning', $e->errorcode);
+        }
+        $this->resetDebugging();
+        $this->assertFalse(get_config('local_datacleaner', 'lastwash'));
+        $this->assertFileDoesNotExist("{$CFG->dataroot}/datacleaner/clean.log");
+        $this->assertSame($logs, $DB->count_records('config_log'));
+
+        // Control: the lock is free, and the same run writes the context, the --force notice and the filter.
+        $CFG->lock_factory = '\\local_datacleaner\\recording_lock_factory';
+        $this->wash(['force' => true, 'filter' => 'datacleanerprobe']);
+        $this->resetDebugging();
+        $this->assertSame(1, probe::$runs);
+        $this->assertNotFalse(get_config('local_datacleaner', 'lastwash'));
+        $log = file_get_contents("{$CFG->dataroot}/datacleaner/clean.log");
+        $this->assertStringContainsString('--force', $log);
+        $this->assertStringContainsString('Filtering to ONLY run: datacleanerprobe', $log);
+        $this->assertGreaterThan($logs, $DB->count_records('config_log'));
+    }
+
+    /**
+     * clean.log is created with the site's file permissions, not the process umask, and never with a world bit.
+     */
+    public function test_log_file_takes_the_file_permissions(): void {
+        global $CFG;
+        $this->make_safe_copy();
+        $old = umask(0);
+        try {
+            $CFG->filepermissions = 0666;
+            clean::log("A message.\n");
+        } finally {
+            umask($old);
+        }
+        $this->resetDebugging();
+        clearstatcache();
+        $this->assertSame(0660, fileperms("{$CFG->dataroot}/datacleaner/clean.log") & 0777);
+    }
+
+    /**
      * A dry run on an unsafe site lists the cleaners without running any, and writes nothing.
      */
     public function test_dry_run_on_unsafe_site_lists_only(): void {
@@ -231,7 +286,7 @@ final class wash_door_test extends advanced_testcase {
         set_config('enable_postwash', 1, 'local_datacleaner');
         $logs = $DB->count_records('config_log');
 
-        clean::debug_info();
+        // The wash logs the context and stores lastwash by itself, under the lock.
         $this->wash(['run-post-wash' => true], 300);
         $this->resetDebugging();
 

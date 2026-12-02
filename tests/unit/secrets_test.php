@@ -53,7 +53,18 @@ final class secrets_test extends advanced_testcase {
             'token' => ['webservicetoken', true],
             'secret' => ['recaptchasecret', true],
             'salt' => ['passwordsaltmain', true],
+            'key with digits' => ['googlemapkey3', true],
+            'plural keys' => ['groupkeys', true],
+            'plural keys word' => ['api_keys_list', true],
+            'hmac' => ['hmacsharedvalue', true],
+            'bearer' => ['bearerheader', true],
+            'webhook' => ['slackwebhookurl', true],
+            'dsn' => ['pdo_dsn', true],
+            'dsn suffix' => ['logdsn', true],
             'control: ordinary' => ['fullnamedisplay', false],
+            'control: oauth service' => ['smtpoauthservice', false],
+            'control: private chat' => ['bigbluebuttonbn_disableprivatechat', false],
+            'control: snippets' => ['uploadedsnippets', false],
             'control: keyboard' => ['keyboardlayout', false],
             'control: pwa' => ['pwa_enabled', false],
             'control: host' => ['host_url', false],
@@ -84,6 +95,21 @@ final class secrets_test extends advanced_testcase {
             'url password with slash' => ['mysql://u:pa/ss@h', true],
             'url password with colon' => ['ldaps://admin:pa:ss@ldap.example.com', true],
             'long token' => ['Abcdef0123456789Abcdef0123456789', true],
+            'pem with digits' => ["-----BEGIN X509 CERTIFICATE-----\nMIIB\n-----END X509 CERTIFICATE-----", true],
+            'pem with hash' => ['-----BEGIN PKCS#8 PRIVATE KEY-----', true],
+            'bearer' => ['Bearer abc123def456', true],
+            'basic' => ['Basic dXNlcjpwYXNzd29yZA==', true],
+            'authorization header' => ["Accept: text/plain\nAuthorization: Bearer abc123def456", true],
+            'connection string key' => ['DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=c2VjcmV0a2V5;', true],
+            'connection string password' => ['Server=db;Database=moodle;User Id=sa;Password=hunter2!;', true],
+            'url query token' => ['https://example.com/hook?token=abcdef', true],
+            'url query signature' => ['https://store.example.com/f.zip?sv=1&sig=abcd%2Fef', true],
+            'url query key' => ['https://maps.example.com/js?key=abcdef', true],
+            'encrypted' => ['sodium:c2hvcnQ=', true],
+            'control: url query code' => ['https://example.com/cb?code=abcdef', false],
+            'control: code with spaces' => ['var key = getvalue();', false],
+            'control: basic label' => ['Basic settings', false],
+            'control: bearer word' => ['Bearer authentication', false],
             'control: plain url' => ['https://ldap.example.com/path', false],
             'control: url with user only' => ['https://user@example.com/x', false],
             'control: url with port' => ['https://example.com:8080/path', false],
@@ -101,6 +127,88 @@ final class secrets_test extends advanced_testcase {
     #[DataProvider('values')]
     public function test_looks_secret(string $value, bool $expected): void {
         $this->assertSame($expected, secrets::looks_secret($value));
+    }
+
+    /**
+     * Build the admin tree as the administrator and forget what an earlier test read from it.
+     */
+    private function load_admin_tree(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        admin_get_root(true);
+        secrets::reset_caches();
+    }
+
+    /**
+     * The admin presets list declares a setting secret; an emptied list falls back to core's default list.
+     */
+    public function test_sensible_settings(): void {
+        $this->load_admin_tree();
+
+        set_config('sensiblesettings', 'unittestsens@@none, unittestplug@@unittest_plugin', 'adminpresets');
+        $this->assertTrue(secrets::is_secret('unittestsens', 'core'));
+        $this->assertTrue(secrets::is_secret('unittestplug', 'unittest_plugin'));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'unittestsens', 'plainvalue'));
+        // Control: a setting core's default list names is not secret while the site's list leaves it out.
+        $this->assertFalse(secrets::is_secret('smtpuser', 'core'));
+        $this->assertSame('someone', secrets::mask_setting('core', 'smtpuser', 'someone'));
+
+        set_config('sensiblesettings', '', 'adminpresets');
+        $this->assertTrue(secrets::is_secret('smtpuser', 'core'));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'smtpuser', 'someone'));
+        $this->assertFalse(secrets::is_secret('unittestsens', 'core'));
+    }
+
+    /**
+     * A password type setting of the admin tree is secret whatever the admin presets list says.
+     */
+    public function test_password_settings_of_the_admin_tree(): void {
+        $this->load_admin_tree();
+        set_config('sensiblesettings', 'unittestsens@@none', 'adminpresets');
+
+        $this->assertTrue(secrets::is_secret('apikey', 'tiny_premium'));
+        $this->assertTrue(secrets::is_password_type('apikey', 'tiny_premium'));
+        $this->assertTrue(secrets::is_password_type('smtppass', 'core'));
+        // Control: a plain text setting of the tree.
+        $this->assertFalse(secrets::is_secret('fullnamedisplay', 'core'));
+        $this->assertFalse(secrets::is_password_type('fullnamedisplay', 'core'));
+        $this->assertTrue(secrets::is_password_setting(
+            new \admin_setting_encryptedpassword('unittest_plugin/blob', 'Blob', '')
+        ));
+        $this->assertFalse(secrets::is_password_setting(new \admin_setting_configtext('unittest_plugin/text', 'Text', '', '')));
+    }
+
+    /**
+     * Mask_setting() applies the whole rule: name, list, shape and core's encrypted values; empty stays visible.
+     */
+    public function test_mask_setting(): void {
+        $this->load_admin_tree();
+
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'bind_pw', 'short'));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'anything', 'sodium:c2hvcnQ='));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'anything', 'Bearer abc123def456'));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('tiny_premium', 'apikey', 'short'));
+        $this->assertSame('', secrets::mask_setting('core', 'bind_pw', ''));
+        // Control: an ordinary setting and value are shown.
+        $this->assertSame('plain', secrets::mask_setting('core', 'anything', 'plain'));
+    }
+
+    /**
+     * A value forced in config.php is told apart from a stored one, for core and for plugins.
+     */
+    public function test_is_forced_value(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->config_php_settings['unittestforced'] = 'x';
+        $CFG->forced_plugin_settings['unittest_plugin']['unittestforced'] = 'y';
+
+        $this->assertTrue(secrets::is_forced_value('unittestforced', 'core'));
+        $this->assertTrue(secrets::is_forced_value('unittestforced', ''));
+        $this->assertTrue(secrets::is_forced_value('unittestforced', 'unittest_plugin'));
+        $this->assertFalse(secrets::is_forced_value('unittestforced', 'other_plugin'));
+        $this->assertFalse(secrets::is_forced_value('unittestother', 'core'));
     }
 
     /**

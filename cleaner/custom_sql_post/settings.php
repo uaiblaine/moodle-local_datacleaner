@@ -50,12 +50,17 @@ $envbar = \core\di::get(\local_datacleaner\local\envbar::class);
 if ($envbar->is_installed()) {
     $environments = $envbar->get_records();
     foreach ($environments as $env) {
-        $key = \cleaner_custom_sql_post\clean::get_env_config_key($env->showtext);
+        $key = \cleaner_custom_sql_post\clean::get_env_config_key((string) $env->showtext);
+        // Core prints a setting's title and description as HTML, and the Environment bar's names and URLs are
+        // typed by its editors: escape both, drop a URL's credentials, and link only an http(s) address.
+        $url = s(\local_datacleaner\lib::redact_url((string) $env->matchpattern));
+        $islink = \local_datacleaner\lib::normalise_url((string) $env->matchpattern) !== null;
+        $desc = $islink ? 'sqlenvironment_desc' : 'sqlenvironmenttext_desc';
         $settings->add(
             new \local_datacleaner\admin_setting_sql_textarea(
                 'cleaner_custom_sql_post/' . $key,
-                "SQL for '{$env->showtext}'",
-                new lang_string('sqlenvironment_desc', 'cleaner_custom_sql_post', $env->matchpattern),
+                new lang_string('sqlenvironment', 'cleaner_custom_sql_post', s($env->showtext)),
+                new lang_string($desc, 'cleaner_custom_sql_post', $url),
                 '',
                 PARAM_RAW
             )

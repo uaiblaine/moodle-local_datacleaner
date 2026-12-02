@@ -46,3 +46,12 @@ $settings->add(
         PARAM_RAW
     )
 );
+
+$settings->add(
+    new admin_setting_configcheckbox(
+        'cleaner_users/keepprofiledata',
+        new lang_string('keepprofiledata', 'cleaner_users'),
+        new lang_string('keepprofiledata_desc', 'cleaner_users'),
+        0
+    )
+);

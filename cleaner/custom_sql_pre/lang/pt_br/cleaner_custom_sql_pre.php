@@ -25,4 +25,4 @@
 $string['pluginname'] = 'Executar consulta personalizada no banco de dados na pré-lavagem';
 $string['privacy:metadata'] = 'O plugin de consulta personalizada na pré-lavagem não armazena nenhum dado pessoal.';
 $string['sql'] = 'SQL';
-$string['sql_desc'] = 'SQL a executar no final da pré-lavagem.';
+$string['sql_desc'] = 'SQL a executar no final da pré-lavagem. Só roda quando o config.php define $CFG->local_datacleaner_allowcustomsql = true.';

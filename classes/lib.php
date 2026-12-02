@@ -38,6 +38,9 @@ class lib {
     /** @var string The config.php key that allows a wash on this site; only config.php counts. */
     const FLAG_KEY = 'local_datacleaner_allowexecution';
 
+    /** @var string The config.php key that lets the custom SQL cleaners run their SQL; only config.php counts. */
+    const CUSTOM_SQL_FLAG_KEY = 'local_datacleaner_allowcustomsql';
+
     /**
      * Does config.php pin the production URL?
      *
@@ -278,6 +281,19 @@ class lib {
         }
 
         return $reasons;
+    }
+
+    /**
+     * Does config.php let the custom SQL cleaners (cleaner_custom_sql_pre and cleaner_custom_sql_post) run SQL?
+     *
+     * Read from $CFG->config_php_settings, as the wash flag is: a value saved in the database, which any holder of
+     * moodle/site:config can write, does not count.
+     *
+     * @return bool
+     */
+    public static function is_custom_sql_allowed(): bool {
+        global $CFG;
+        return !empty($CFG->config_php_settings[self::CUSTOM_SQL_FLAG_KEY]);
     }
 
     /**

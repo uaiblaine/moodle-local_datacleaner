@@ -204,4 +204,52 @@ final class cleaner_email_test extends advanced_testcase {
         // Control: the address already ending with the suffix is left alone.
         $this->assertSame('z@example.com.invalid', $DB->get_field('user', 'email', ['id' => $ends->id]));
     }
+
+    /**
+     * A divert or noemailever setting with no saved value leaves core's setting alone instead of deleting it;
+     * a saved value is copied (the control).
+     */
+    public function test_configreplace_skips_settings_with_no_value(): void {
+        global $CFG;
+        set_config('noemailever', 1);
+        set_config('divertallemailsto', 'sink@example.com');
+
+        clean::execute_configreplace(new stdClass(), false, false);
+        $this->assertEquals(1, get_config('core', 'noemailever'));
+        $this->assertSame('sink@example.com', get_config('core', 'divertallemailsto'));
+
+        clean::execute_configreplace((object) ['noemailever' => '0', 'divertallemailsto' => 'other@example.com'], false, false);
+        $this->assertEquals(0, get_config('core', 'noemailever'));
+        $this->assertSame('other@example.com', $CFG->divertallemailsto);
+    }
+
+    /**
+     * With no saved suffix the default .invalid is appended; a suffix saved empty appends nothing (the control).
+     */
+    public function test_missing_suffix_takes_the_default(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user(['email' => 'a@example.com']);
+
+        clean::execute_appendsuffix((object) ['emailsuffix' => ''], false, false);
+        $this->assertSame('a@example.com', $DB->get_field('user', 'email', ['id' => $user->id]));
+
+        $this->assertTrue(clean::execute_appendsuffix(new stdClass(), false, false));
+        $this->assertSame('a@example.com.invalid', $DB->get_field('user', 'email', ['id' => $user->id]));
+    }
+
+    /**
+     * The ignore pattern is refused on save when the database does not accept it, and saved when it does.
+     */
+    public function test_ignore_pattern_is_validated_on_save(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $setting = new \cleaner_email\admin_setting_regex('cleaner_email/emailsuffixignore', 'x', 'x', '');
+
+        $this->assertSame('', $setting->write_setting('@example\\.com$'));
+        $this->assertSame('@example\\.com$', get_config('cleaner_email', 'emailsuffixignore'));
+
+        $this->assertSame(get_string('invalidregex', 'cleaner_email'), $setting->write_setting('(unclosed'));
+        $this->assertSame('@example\\.com$', get_config('cleaner_email', 'emailsuffixignore'));
+        $this->assertSame('', $setting->write_setting(''));
+    }
 }

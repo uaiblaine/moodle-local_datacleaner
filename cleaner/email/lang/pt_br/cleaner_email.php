@@ -30,6 +30,7 @@ $string['emailsuffix'] = 'Sufixo a acrescentar';
 $string['emailsuffix_desc'] = 'Acrescenta um sufixo a todos os endereços de e-mail dos usuários.';
 $string['emailsuffixignore'] = 'Sufixo a ignorar';
 $string['emailsuffixignore_desc'] = 'Não acrescenta o sufixo a estes endereços. É uma expressão regular, sem as barras.';
+$string['invalidregex'] = 'O banco de dados não aceita esta expressão regular.';
 $string['noemailever'] = 'Nunca enviar e-mail';
 $string['noemailever_desc'] = 'Ativa a configuração $CFG->noemailever';
 $string['pluginname'] = 'Limpeza de e-mail';

@@ -96,12 +96,14 @@ if ($options['help']) {
 // Before the first message: a dry run must not write the log file or the config log.
 clean::set_options(['dryrun' => (bool) $options['dryrun'], 'verbose' => (bool) $options['verbose']]);
 
-if ($options['force']) {
-    print_message("--force: the check of the production URL saved in the database is skipped.\n", true);
-}
+// The safeguards decide before anything is printed through the log: a refused run writes nothing.
 $wouldhavedied = safety_checks($options['dryrun'], false, $options['force']);
 if ($wouldhavedied) {
     print_message("Remaining output lists the cleaners that would run once the safety issues are dealt with.\n");
+}
+// On the terminal only: run_wash() logs it once it holds the wash lock.
+if ($options['force']) {
+    echo "\033[1m--force: the check of the production URL saved in the database is skipped.\033[0m\n";
 }
 
 // Output goes through debugging(DEBUG_DEVELOPER), so --verbose must raise the debug level.
@@ -125,13 +127,7 @@ if ($options['dryrun']) {
     clean::log("=== DRY RUN ===\n");
 }
 
-$filter = $options['filter'];
-if ($filter) {
-    clean::log("Filtering to ONLY run: $filter \n");
-}
-
-clean::debug_info();
-
+// The context, lastwash and the filter are logged by run_wash() under the wash lock.
 clean::run_wash($plugins, $options);
 
 clean::log("Done.\n");

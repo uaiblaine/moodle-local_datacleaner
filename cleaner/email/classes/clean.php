@@ -55,6 +55,9 @@ class clean extends \local_datacleaner\clean {
      * Copy the cleaner's noemailever, divertallemailsto and divertallemailsexcept values into the core
      * settings of the same name.
      *
+     * A setting of the cleaner with no saved value leaves core's alone: copying it would be set_config($name,
+     * null), which deletes core's setting and with it a protection the copied production site may have had.
+     *
      * @param stdClass $config
      * @param bool $verbose
      * @param bool $dryrun
@@ -68,6 +71,9 @@ class clean extends \local_datacleaner\clean {
         ];
 
         foreach ($cfgsettings as $setting) {
+            if (!isset($config->$setting)) {
+                continue;
+            }
             $value = $config->$setting;
 
             if ($verbose) {
@@ -84,6 +90,7 @@ class clean extends \local_datacleaner\clean {
      * Append the configured suffix to user email addresses that do not already end with it.
      *
      * Addresses matching the emailsuffixignore regular expression (written without delimiters) keep their value.
+     * With no saved suffix the setting's default, .invalid, applies: only a suffix saved empty appends nothing.
      *
      * @param stdClass $config
      * @param bool $verbose
@@ -94,8 +101,8 @@ class clean extends \local_datacleaner\clean {
     public static function execute_appendsuffix($config, $verbose, $dryrun) {
         global $DB;
 
-        $suffix = $config->emailsuffix;
-        $emailsuffixignore = $config->emailsuffixignore;
+        $suffix = $config->emailsuffix ?? '.invalid';
+        $emailsuffixignore = $config->emailsuffixignore ?? '';
 
         if (empty($suffix)) {
             return false;

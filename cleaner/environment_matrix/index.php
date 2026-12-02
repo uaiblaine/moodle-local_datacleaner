@@ -69,6 +69,18 @@ if (optional_param('refreshenvironments', 0, PARAM_BOOL)) {
     redirect(new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php'));
 }
 
+// Delete the values saved for environments local_envbar no longer has: a write, so only on a POST with the
+// session key.
+if (optional_param('purgeorphans', 0, PARAM_BOOL)) {
+    if (!data_submitted()) {
+        throw new \moodle_exception('invalidrequest', 'error');
+    }
+    require_sesskey();
+    \cleaner_environment_matrix\local\matrix::purge_orphan_values();
+    redirect(new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php'));
+}
+
+// Built once: a submission is saved and redirected, and anything else displays this same form.
 $configitems = \cleaner_environment_matrix\local\matrix::get_matrix_data();
 $environments = \cleaner_environment_matrix\local\matrix::get_environments();
 $searchitems = [];
@@ -92,109 +104,14 @@ if (!empty($search)) {
 }
 $matrix = new \cleaner_environment_matrix\form\matrix($post, $customdata);
 
-// This instance only handles the submission; the page displays a form rebuilt below from the saved data.
 if ($matrix->is_cancelled()) {
     redirect($post);
 } else if ($data = $matrix->get_data()) {
-    $select = $DB->sql_compare_text('config') . ' = ' . $DB->sql_compare_text(':config');
-    $select .= ' AND ' . $DB->sql_compare_text('plugin') . ' = ' . $DB->sql_compare_text(':plugin');
-    $select .= ' AND envid = :envid';
-
-    $selected = !empty($data->selected) ? $data->selected : [];
-    $config = !empty($data->config) ? $data->config : [];
-
-    foreach ($selected as $plugin => $configs) {
-        foreach ($configs as $name => $ticked) {
-            $envs = [];
-            if (!empty($config[$plugin])) {
-                if (!empty($config[$plugin][$name])) {
-                    // This stores the configuration values for posted environments data.
-                    $envs = $config[$plugin][$name];
-                }
-            }
-
-            // The checkbox has been ticked. Update this field for all environments.
-            if ($ticked == '1') {
-                foreach ($envs as $envid => $value) {
-                    // Do not save the production envid data to the system.
-                    if ($envid == '-1') {
-                        continue;
-                    }
-
-                    $entry = [
-                        'plugin' => $plugin,
-                        'config' => $name,
-                        'envid' => $envid,
-                        'value' => $value,
-                    ];
-
-                    // A row added from the search results records whether the setting uses a textarea.
-                    if (array_key_exists($plugin, $searchitems)) {
-                        if (array_key_exists($name, $searchitems[$plugin])) {
-                            $entry['textarea'] = $searchitems[$plugin][$name]->textarea;
-                        }
-                    }
-
-                    $record = $DB->get_record_select('cleaner_environment_matrixd', $select, $entry);
-
-                    if (empty($record)) {
-                        $DB->insert_record('cleaner_environment_matrixd', $entry);
-                    } else {
-                        $entry['id'] = $record->id;
-                        $DB->update_record('cleaner_environment_matrixd', $entry);
-                    }
-                }
-
-                // Else we will reset / delete all the unticked groups.
-            } else {
-                foreach ($envs as $envid => $value) {
-                    $entry = [
-                        'plugin' => $plugin,
-                        'config' => $name,
-                        'envid' => $envid,
-                        'value' => $value,
-                    ];
-
-                    $record = $DB->get_record_select('cleaner_environment_matrixd', $select, $entry);
-
-                    if (!empty($record)) {
-                        $DB->delete_records_select('cleaner_environment_matrixd', $select, $entry);
-                    }
-                }
-            }
-        }
-    }
+    \cleaner_environment_matrix\local\matrix::save_submission($data, $searchitems);
 
     // Redirect back to a GET to prevent form resubmission on refresh.
-    $redirecturl = new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
-    if (!empty($search)) {
-        $redirecturl->param('search', $search);
-    }
-    redirect($redirecturl);
+    redirect($post);
 }
-
-// Reached only without a valid submission (a save or cancel redirects): build the form to display.
-$configitems = \cleaner_environment_matrix\local\matrix::get_matrix_data();
-$environments = \cleaner_environment_matrix\local\matrix::get_environments();
-$searchitems = [];
-
-$search = optional_param('search', null, PARAM_TEXT);
-if (!empty($search)) {
-    $searchitems = \cleaner_environment_matrix\local\matrix::search($search, $configitems);
-}
-
-$customdata = [
-    'searchitems' => $searchitems,
-    'configitems' => $configitems,
-    'environments' => $environments,
-    'search' => $search,
-];
-
-$post = new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
-if (!empty($search)) {
-    $post->param('search', $search);
-}
-$matrix = new \cleaner_environment_matrix\form\matrix($post, $customdata);
 
 echo $OUTPUT->header();
 if (\cleaner_environment_matrix\local\matrix::environments_need_refresh()) {
@@ -202,6 +119,14 @@ if (\cleaner_environment_matrix\local\matrix::environments_need_refresh()) {
     echo $OUTPUT->single_button(
         new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php', ['refreshenvironments' => 1]),
         get_string('refreshenvironments', 'cleaner_environment_matrix')
+    );
+}
+$orphans = \cleaner_environment_matrix\local\matrix::count_orphan_values();
+if ($orphans > 0) {
+    echo $OUTPUT->notification(get_string('purgeorphans_desc', 'cleaner_environment_matrix', $orphans), 'warning');
+    echo $OUTPUT->single_button(
+        new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php', ['purgeorphans' => 1]),
+        get_string('purgeorphans', 'cleaner_environment_matrix')
     );
 }
 $matrix->display();

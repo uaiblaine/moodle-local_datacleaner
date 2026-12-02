@@ -132,6 +132,91 @@ final class split_sql_test extends advanced_testcase {
     }
 
     /**
+     * PostgreSQL nests block comments: a statement written inside a nested comment stays a comment and never
+     * runs. MySQL does not nest, and ends the comment at the first closer (the control).
+     */
+    public function test_nested_block_comments_on_postgres(): void {
+        $sql = 'SELECT 1; /* outer /* inner */ DROP TABLE x; */ SELECT 2';
+        $this->assertSame([['SELECT 1', []], ['SELECT 2', []]], $this->split($sql, 'postgres'));
+        $this->assertSame(
+            [['SELECT 1', []], ['DROP TABLE x', []], ['*/ SELECT 2', []]],
+            $this->split($sql, 'mysql')
+        );
+        // A nested comment left open runs to the end on PostgreSQL.
+        $this->assertSame([['SELECT 1', []]], $this->split('SELECT 1; /* a /* b */ DROP TABLE x;', 'postgres'));
+    }
+
+    /**
+     * On MySQL and MariaDB a double dash opens a comment only before white space, a control character or the end:
+     * `1--1` is arithmetic, and the rest of its line is code. PostgreSQL reads every double dash as a comment.
+     */
+    public function test_mysql_double_dash_needs_white_space(): void {
+        $sql = "UPDATE t SET a = 1--1; UPDATE t SET b = 2\n; SELECT 3";
+        $this->assertSame(
+            [['UPDATE t SET a = 1--1', []], ['UPDATE t SET b = 2', []], ['SELECT 3', []]],
+            $this->split($sql, 'mysql')
+        );
+        $this->assertSame([['UPDATE t SET a = 1', []], ['SELECT 3', []]], $this->split($sql, 'postgres'));
+        // Before a space, a tab or the end it is a comment on MySQL too.
+        foreach (["SELECT 1 -- x; DROP TABLE t\nSELECT 2", "SELECT 1 --\tx; DROP TABLE t\nSELECT 2"] as $comment) {
+            $this->assertSame([['SELECT 1 SELECT 2', []]], $this->split($comment, 'mysql'), $comment);
+        }
+        $this->assertSame([['SELECT 1', []]], $this->split('SELECT 1 --', 'mysql'));
+    }
+
+    /**
+     * A PostgreSQL E'...' literal takes backslash escapes: an escaped quote does not end it, and the E goes with
+     * the literal into the parameter. A plain literal ends at the quote after a backslash (the control, in
+     * {@see self::test_backslash_escapes()}).
+     */
+    public function test_postgres_escape_strings(): void {
+        $this->assertSame(
+            [['SELECT ?', ["it's;x"]], ['SELECT 2', []]],
+            $this->split("SELECT E'it\\'s;x'; SELECT 2", 'postgres')
+        );
+        $this->assertSame(
+            [['SELECT ?, ?', ["a\nb\\", "AA\u{e9}q"]]],
+            $this->split("SELECT e'a\\nb\\\\', E'\\x41\\101\\u00e9\\q'", 'postgres')
+        );
+        // An E that ends a name is not a prefix, and MySQL has no E literals.
+        $this->assertSame([['SELECT nameE?', ['x']]], $this->split("SELECT nameE'x'", 'postgres'));
+        $this->assertSame([['SELECT E?', ['x']]], $this->split("SELECT E'x'", 'mysql'));
+    }
+
+    /**
+     * A MySQL backtick name takes no backslash escape: the backtick after a backslash ends it. A double-quoted
+     * MySQL string does take one (the control).
+     */
+    public function test_mysql_backtick_takes_no_escape(): void {
+        $this->assertSame(
+            [["SELECT \x60a\\\x60", []], ['SELECT 2', []]],
+            $this->split("SELECT \x60a\\\x60; SELECT 2", 'mysql')
+        );
+        $this->assertSame(
+            [['SELECT "a\\"; b"', []], ['SELECT 2', []]],
+            $this->split('SELECT "a\\"; b"; SELECT 2', 'mysql')
+        );
+    }
+
+    /**
+     * A MySQL executable comment runs its body on MySQL and MariaDB, so the SQL is refused there instead of the
+     * comment being dropped. On PostgreSQL it is an ordinary comment (the control).
+     */
+    public function test_mysql_executable_comments_are_refused(): void {
+        foreach (['SELECT 1 /*! , DROP TABLE x */', 'SELECT 1 /*M!100000 , DROP TABLE x */'] as $sql) {
+            try {
+                clean::split_sql($sql, 'mysql');
+                $this->fail('An executable comment was accepted: ' . $sql);
+            } catch (\moodle_exception $e) {
+                $this->assertSame('error:sqlversioncomment', $e->errorcode);
+            }
+            $this->assertSame([['SELECT 1', []]], $this->split($sql, 'postgres'));
+        }
+        // An ordinary comment is still dropped on MySQL.
+        $this->assertSame([['SELECT 1', []]], $this->split('SELECT 1 /* ! */', 'mysql'));
+    }
+
+    /**
      * The placeholders left in a statement are the ones that have a parameter: a question mark in a literal or
      * a comment is data, not a placeholder.
      */

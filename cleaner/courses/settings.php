@@ -31,6 +31,12 @@ if (!$ADMIN->fulltree) {
 require_once($CFG->dirroot . '/local/datacleaner/lib.php');
 require_once($CFG->dirroot . '/course/externallib.php');
 
+// Without the cascade deletes, which only PostgreSQL gets, the rows that depend on deleted courses stay.
+$cascadewarning = \local_datacleaner\schema_add_cascade_delete::unsupported_warning();
+if ($cascadewarning !== null) {
+    $settings->add(new admin_setting_heading('cleaner_courses/cascadewarning', '', $cascadewarning));
+}
+
 $settings->add(
     new admin_setting_configtext(
         'cleaner_courses/minimumage',

@@ -290,6 +290,9 @@ class schema_add_cascade_delete extends clean {
             return true;
         } catch (\dml_write_exception $e) {
             if (substr($e->error, -14) == "already exists") {
+                // Only the ALTER TABLE names a constraint, and c_ names are this class's own: a wash that died
+                // before its shutdown function left it, so this wash drops it at the end like the ones it adds.
+                self::add_constraint_removal_query("ALTER TABLE {{$tablename}} DROP CONSTRAINT c_{$indexname}");
                 self::debug("already exists.\n");
                 return true;
             } else {
@@ -322,7 +325,7 @@ class schema_add_cascade_delete extends clean {
 
         // The index statements and the error-text checks are PostgreSQL's; elsewhere the cleaners delete
         // without the cascade, row by row.
-        if (is_null($schema) && $DB->get_dbfamily() !== 'postgres') {
+        if (is_null($schema) && !self::is_supported()) {
             mtrace("Cascade deletes are added on PostgreSQL only; skipped on {$DB->get_dbfamily()}.");
             return;
         }
@@ -438,17 +441,53 @@ class schema_add_cascade_delete extends clean {
     /**
      * Drop the constraints and indexes this request added, newest first.
      *
-     * Registered as a shutdown function by {@see add_constraint_removal_query()}.
+     * Registered as a shutdown function by {@see add_constraint_removal_query()}. Each statement runs on its own:
+     * one that fails is logged and the others still run, so a failure never leaves the remaining ON DELETE
+     * CASCADE keys in place on the washed site.
+     *
+     * @return int The number of statements that failed.
      */
     public static function revert() {
         global $DB;
 
         self::debug("Removing cascade deletions and indices that were added.\n");
 
+        $failed = 0;
         foreach (array_reverse(self::$constraintremovalqueries) as $query) {
-            $DB->execute($query);
+            try {
+                $DB->execute($query);
+            } catch (\dml_exception $e) {
+                $failed++;
+                mtrace("ERROR: could not run {$query}: {$e->getMessage()}");
+            }
         }
 
         self::$constraintremovalqueries = [];
+        return $failed;
+    }
+
+    /**
+     * Does this database get the cascade deletes?
+     *
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return bool True on PostgreSQL only, whose syntax and error texts the class reads.
+     */
+    public static function is_supported(?string $dbfamily = null): bool {
+        global $DB;
+        return ($dbfamily ?? $DB->get_dbfamily()) === 'postgres';
+    }
+
+    /**
+     * The warning that deleting courses or users leaves their dependent rows on this database, or null where the
+     * cascade deletes remove them. Printed by a wash running a cleaner that needs them, and on those cleaners'
+     * settings pages.
+     *
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return string|null
+     */
+    public static function unsupported_warning(?string $dbfamily = null): ?string {
+        global $DB;
+        $dbfamily ??= $DB->get_dbfamily();
+        return self::is_supported($dbfamily) ? null : get_string('cascadeunsupported', 'local_datacleaner', $dbfamily);
     }
 }

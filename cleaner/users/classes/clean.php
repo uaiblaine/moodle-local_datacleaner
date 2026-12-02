@@ -42,9 +42,46 @@ class clean extends \local_datacleaner\clean {
     const ID_CHUNK = 10000;
 
     /**
-     * A SQL string with the comma-separated IDs of the users to update.
+     * Rows of the cleaned users removed or blanked on every wash: live credentials, secrets and hashes.
      *
-     * @var string
+     * Each entry is [table, column holding the user id, column to blank or null to delete the row]. Only the
+     * cleaned users' rows go: the kept users (site administrators, keepusernames, the minimum age window) keep
+     * their tokens, MFA factors and password history, so they can still log in on the copy.
+     */
+    const SECRET_ROWS = [
+        ['external_tokens', 'userid', null],
+        ['user_private_key', 'userid', null],
+        ['user_devices', 'userid', null],
+        ['tool_mfa', 'userid', null],
+        ['tool_mfa_secrets', 'userid', null],
+        ['tool_mfa_auth', 'userid', null],
+        ['user_password_history', 'userid', null],
+        ['user_password_resets', 'userid', null],
+        ['auth_oauth2_linked_login', 'userid', null],
+        ['oauth2_refresh_token', 'userid', null],
+        ['rest_api_tokens', 'userid', null],
+        ['badge_backpack_oauth2', 'userid', null],
+        ['user', 'id', 'secret'],
+    ];
+
+    /**
+     * Rows of the cleaned users removed or blanked unless keepprofiledata is ticked: personal data the scrambler
+     * does not reach.
+     *
+     * Same shape as {@see SECRET_ROWS}, with an optional fourth element: [column => allowed values] narrowing the
+     * rows. The preferences are those of a pending email change; newemailkey is the name before 4.x and may
+     * survive on an old site.
+     */
+    const PROFILE_ROWS = [
+        ['user_info_data', 'userid', null],
+        ['user', 'id', 'imagealt'],
+        ['user_preferences', 'userid', null, ['name' => ['newemail', 'newemailkey', 'newemailattemptsleft']]],
+    ];
+
+    /**
+     * The ids of the users to clean.
+     *
+     * @var int[]
      */
     protected static $idstoupdate;
 
@@ -63,21 +100,120 @@ class clean extends \local_datacleaner\clean {
             return;
         }
 
+        // Only an explicit '1' keeps the data; a missing row (settings never saved since the upgrade) cleans it.
+        $keepprofiledata = (string) get_config('cleaner_users', 'keepprofiledata') === '1';
+
         if (self::$options['dryrun']) {
+            self::clear_user_rows($keepprofiledata, true);
+            printf("%s\n", get_string('wouldscramble', 'cleaner_users', count(self::$idstoupdate)));
             echo "Dry run mode, no records were updated.\n";
             return;
         }
 
         self::set_fixed_fields();
         static::delete_pictures();
+        self::clear_user_rows($keepprofiledata, false);
         self::replace_usernames();
         self::scramble_fields();
     }
 
     /**
+     * The cleaned user ids in chunks of ID_CHUNK, for statements that bind them as parameters.
+     *
+     * @return array Lists of user ids.
+     */
+    protected static function id_chunks(): array {
+        return array_chunk(self::$idstoupdate, static::ID_CHUNK);
+    }
+
+    /**
+     * The cleaned user ids as a comma-separated list to inline into SQL; they are integers by construction.
+     *
+     * @return string The list.
+     */
+    private static function inline_ids(): string {
+        return implode(',', self::$idstoupdate);
+    }
+
+    /**
+     * Remove or blank the cleaned users' credentials, secrets and profile data, or in a dry run print how many
+     * rows each table would lose (counts only, never a value) and write nothing.
+     *
+     * A table of a plugin the site uninstalled is skipped.
+     *
+     * @param bool $keepprofiledata Whether the rows of {@see PROFILE_ROWS} stay.
+     * @param bool $dryrun Whether to count instead of writing.
+     */
+    private static function clear_user_rows(bool $keepprofiledata, bool $dryrun): void {
+        global $DB;
+
+        $rules = self::SECRET_ROWS;
+        if (!$keepprofiledata) {
+            $rules = array_merge($rules, self::PROFILE_ROWS);
+        }
+
+        if ($dryrun) {
+            printf("%s\n", get_string('wouldclearrows', 'cleaner_users', count(self::$idstoupdate)));
+        } else {
+            printf("%s\n", get_string('willclearrows', 'cleaner_users'));
+        }
+
+        $tables = $DB->get_tables();
+        foreach ($rules as $rule) {
+            [$table, , $blank] = $rule;
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            $count = 0;
+            foreach (static::id_chunks() as $chunk) {
+                [$select, $params] = self::get_rule_select($rule, $chunk);
+                if ($dryrun) {
+                    $count += $DB->count_records_select($table, $select, $params);
+                } else if ($blank === null) {
+                    $DB->delete_records_select($table, $select, $params);
+                } else {
+                    $DB->set_field_select($table, $blank, '', $select, $params);
+                }
+            }
+            $label = $blank === null ? $table : "{$table}.{$blank}";
+            if ($dryrun) {
+                printf("   - %s: %d\n", $label, $count);
+            } else {
+                self::debug("* Cleared: {$label}\n");
+            }
+        }
+    }
+
+    /**
+     * The WHERE clause selecting the rows of one rule that belong to a chunk of cleaned users.
+     *
+     * A column to blank selects only the rows where it is not empty yet, so a dry run counts what would change.
+     *
+     * @param array $rule An entry of {@see SECRET_ROWS} or {@see PROFILE_ROWS}.
+     * @param int[] $chunk Cleaned user ids.
+     * @return array [$select, $params]
+     */
+    private static function get_rule_select(array $rule, array $chunk): array {
+        global $DB;
+
+        [$table, $usercolumn, $blank] = $rule;
+        [$insql, $params] = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED, 'uid');
+        $select = "{$usercolumn} {$insql}";
+        if ($blank !== null) {
+            $select .= ' AND ' . $DB->sql_isnotempty($table, $blank, true, false);
+        }
+        foreach ($rule[3] ?? [] as $column => $values) {
+            [$onlysql, $onlyparams] = $DB->get_in_or_equal($values, SQL_PARAMS_NAMED, 'only');
+            $select .= " AND {$column} {$onlysql}";
+            $params += $onlyparams;
+        }
+        return [$select, $params];
+    }
+
+    /**
      * Get the list of user IDs to update, based on the criteria defined in the settings.
      *
-     * @return string Comma-separated user ids; '' when no user matches.
+     * @return int[] User ids; empty when no user matches.
      */
     private static function create_user_id_list_to_update() {
         global $DB;
@@ -90,10 +226,7 @@ class clean extends \local_datacleaner\clean {
         $ids = $DB->get_records_select('user', 'id > 2 ' . $where, $whereparams, 'id', 'id');
         self::debug(sprintf("* Users to update: %d\n", count($ids)));
 
-        $ids = array_keys($ids);
-        $ids = implode(',', $ids);
-
-        return $ids;
+        return array_map('intval', array_keys($ids));
     }
 
     /**
@@ -104,7 +237,7 @@ class clean extends \local_datacleaner\clean {
 
         echo "Updating all usernames...\n";
 
-        $where = 'id IN (' . self::$idstoupdate . ')';
+        $where = 'id IN (' . self::inline_ids() . ')';
         $prefix = self::USERNAME_PREFIX;
         $transaction = $DB->start_delegated_transaction();
 
@@ -149,7 +282,7 @@ SQL;
     private static function get_username_clashes(): array {
         global $DB;
 
-        $cleaned = array_flip(array_map('intval', explode(',', self::$idstoupdate)));
+        $cleaned = array_flip(self::$idstoupdate);
         $like = $DB->sql_like('username', ':prefix');
         $holders = $DB->get_records_select(
             'user',
@@ -175,24 +308,27 @@ SQL;
     }
 
     /**
-     * Scramble the name, institution and address fields of the cleaned users.
+     * Scramble the name, institution, address and locale fields of the cleaned users.
+     *
+     * Each group is [fields, whether the pool leaves out every value a retained user holds]. The free-text groups
+     * are restricted, so a kept administrator's name, department or address never lands on a cleaned account.
+     * The locale group is not: its values are a short vocabulary every account shares, and leaving out the kept
+     * users' values would empty the pool and blank the cleaned users' country, language and time zone.
      */
     private static function scramble_fields() {
         $fieldset = [
-            'main names'  => ['firstname', 'lastname'],
-            'other names' => ['firstnamephonetic', 'alternatename', 'middlename', 'lastnamephonetic'],
-            'department'  => ['institution', 'department'],
-            'address'     => ['address', 'city', 'country', 'lang', 'calendartype', 'timezone'],
+            'main names'  => [['firstname', 'lastname'], true],
+            'other names' => [['firstnamephonetic', 'alternatename', 'middlename', 'lastnamephonetic'], true],
+            'department'  => [['institution', 'department'], true],
+            'address'     => [['address', 'city'], true],
+            'locale'      => [['country', 'lang', 'calendartype', 'timezone'], false],
         ];
 
-        foreach ($fieldset as $title => $fields) {
+        foreach ($fieldset as $title => [$fields, $restrict]) {
             echo "Scrambling: {$title} ...\n";
             $scrambler = new table_scrambler('user', $fields);
             $scrambler->set_change_only_ids(self::$idstoupdate);
-            if ($title == 'main names') {
-                // Skip every name a retained user holds, so it never lands on a cleaned account.
-                $scrambler->set_restrict_values_to_changed_ids();
-            }
+            $scrambler->set_restrict_values_to_changed_ids($restrict);
             $scrambler->execute();
         }
     }
@@ -221,7 +357,7 @@ SQL;
             'idnumber'     => '',
         ];
 
-        $select = 'id IN (' . self::$idstoupdate . ')';
+        $select = 'id IN (' . self::inline_ids() . ')';
         foreach ($fields as $field => $value) {
             self::debug("* Erasing contents for: {$field} ...\n");
             $DB->set_field_select('user', $field, $value, $select);
@@ -237,7 +373,7 @@ SQL;
         echo "Deleting profile pictures...\n";
 
         $fs = get_file_storage();
-        foreach (array_chunk(explode(',', self::$idstoupdate), static::ID_CHUNK) as $chunk) {
+        foreach (static::id_chunks() as $chunk) {
             [$insql, $params] = $DB->get_in_or_equal($chunk);
             $sql = "SELECT DISTINCT f.contextid
                       FROM {files} f

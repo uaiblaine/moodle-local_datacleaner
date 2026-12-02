@@ -51,6 +51,7 @@ if ($taskform->is_cancelled()) {
 
     // Classname => id. Stored classnames start with a backslash; the form's element names do not.
     $scheduledtasks = $DB->get_records_select_menu('task_scheduled', '', [], 'id', 'classname, id');
+    $before = cleaner_scheduled_tasks_selected_classnames();
 
     foreach ($taskdata as $key => $taskenabled) {
         if (!isset($scheduledtasks["\\$key"])) {
@@ -74,6 +75,12 @@ if ($taskform->is_cancelled()) {
         }
     }
 
+    // The config changes report records which tasks the wash disables, by class name only.
+    $after = cleaner_scheduled_tasks_selected_classnames();
+    if ($before !== $after) {
+        add_to_config_log('tasks', implode(',', $before), implode(',', $after), 'cleaner_scheduled_tasks');
+    }
+
     // Back to a GET, so a reload does not post the form again.
     redirect($post, get_string('changessaved'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
@@ -81,3 +88,19 @@ if ($taskform->is_cancelled()) {
 echo $OUTPUT->header();
 $taskform->display();
 echo $OUTPUT->footer();
+
+/**
+ * The class names of the scheduled tasks the cleaner disables, sorted.
+ *
+ * @return string[]
+ */
+function cleaner_scheduled_tasks_selected_classnames(): array {
+    global $DB;
+    $names = $DB->get_fieldset_sql(
+        'SELECT ts.classname
+           FROM {cleaner_scheduled_tasks} ct
+           JOIN {task_scheduled} ts ON ts.id = ct.taskscheduledid'
+    );
+    sort($names);
+    return $names;
+}

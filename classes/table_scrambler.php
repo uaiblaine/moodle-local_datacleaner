@@ -105,11 +105,12 @@ class table_scrambler {
     }
 
     /**
-     * Comma-separated ids of the only rows to change, or null for every row.
+     * Ids of the only rows to change, or null for every row.
      *
-     * Inlined into the SQL, so it must hold integers only.
+     * Inlined into the SQL (a bound list would pass the 65,535 parameters PostgreSQL allows), so
+     * {@see set_change_only_ids()} keeps integers only. An empty list changes nothing.
      *
-     * @var string|null
+     * @var int[]|null
      */
     protected $changeonlyids;
 
@@ -147,18 +148,28 @@ class table_scrambler {
      */
     public function drop_temporary_tables() {
         global $DB;
-        foreach ($this->temporarytables as $table) {
+        foreach ($this->temporarytables as $index => $table) {
             $DB->get_manager()->drop_table($table);
+            unset($this->temporarytables[$index]);
         }
     }
 
     /**
      * Runs the scrambler.
+     *
+     * The temporary tables are dropped whatever happens, so a failed run leaves none behind to break the next
+     * one (a temporary table of the same name cannot be created twice in a session).
      */
     public function execute() {
-        $this->create_temporary_tables();
-        $this->scramble();
-        $this->drop_temporary_tables();
+        if ($this->changeonlyids === []) {
+            return;
+        }
+        try {
+            $this->create_temporary_tables();
+            $this->scramble();
+        } finally {
+            $this->drop_temporary_tables();
+        }
     }
 
     /**
@@ -182,10 +193,12 @@ class table_scrambler {
     /**
      * If provided, only the given $ids will be changed, all others will be kept unmodified.
      *
-     * @param string|null $ids A comma-separated string with the ids that can be changed. Null means all.
+     * Each id is cast to an integer, since the list is inlined into the SQL.
+     *
+     * @param array|null $ids Ids of the rows that may change; null means every row, an empty list none.
      */
-    public function set_change_only_ids($ids) {
-        $this->changeonlyids = $ids;
+    public function set_change_only_ids(?array $ids) {
+        $this->changeonlyids = $ids === null ? null : array_values(array_unique(array_map('intval', $ids)));
     }
 
     /**
@@ -228,9 +241,10 @@ class table_scrambler {
         // 65,535 parameters PostgreSQL allows).
         $where = '';
         if ($this->restrictvaluestoids && !empty($this->changeonlyids)) {
+            $ids = implode(',', $this->changeonlyids);
             $where = "WHERE NOT EXISTS (
           SELECT 1 FROM {{$this->tabletoscramble}} kept
-          WHERE kept.{$field} = src.{$field} AND NOT kept.id IN ({$this->changeonlyids})
+          WHERE kept.{$field} = src.{$field} AND NOT kept.id IN ({$ids})
         )";
         }
 
@@ -260,9 +274,9 @@ SQL;
      * Scrambles the data.
      *
      * A row whose pool entry (id % prime) + 1 does not exist, because the pool has fewer values than
-     * the prime, gets an empty string.
+     * the prime, gets an empty string. Protected so that a test can make it fail after the temporary tables exist.
      */
-    private function scramble() {
+    protected function scramble() {
         global $DB;
 
         $sets = [];
@@ -275,7 +289,7 @@ SQL;
         }
         $sets = implode(",\n", $sets);
 
-        $where = is_null($this->changeonlyids) ? '' : "WHERE original.id IN ({$this->changeonlyids})";
+        $where = is_null($this->changeonlyids) ? '' : 'WHERE original.id IN (' . implode(',', $this->changeonlyids) . ')';
 
         $sql = <<<SQL
 UPDATE {{$this->tabletoscramble}} original

@@ -68,7 +68,7 @@ $settings->add(
 // A regular expression for the addresses that keep their value. The type stays PARAM_RAW so its
 // syntax and UTF-8 characters are kept.
 $settings->add(
-    new admin_setting_configtext(
+    new \cleaner_email\admin_setting_regex(
         'cleaner_email/emailsuffixignore',
         new lang_string('emailsuffixignore', 'cleaner_email'),
         new lang_string('emailsuffixignore_desc', 'cleaner_email'),

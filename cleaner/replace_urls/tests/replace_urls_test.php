@@ -175,4 +175,49 @@ final class replace_urls_test extends advanced_testcase {
         );
         $this->assertSame($url, $DB->get_field('config', 'value', ['name' => 'original_wwwroot']));
     }
+
+    /**
+     * The verbose output names the two URLs without their user and password, in a dry run as in a real run.
+     */
+    public function test_output_redacts_credentials(): void {
+        set_config('origsiteurl', 'https://admin:s3cr3t@prod.example.com', 'cleaner_replace_urls');
+        set_config('newsiteurl', 'https://copy:p4ssw0rd@copy.example.com', 'cleaner_replace_urls');
+
+        new clean(['dryrun' => true, 'verbose' => true]);
+        ob_start();
+        clean::execute();
+        $output = ob_get_clean();
+        new clean(['dryrun' => false, 'verbose' => false]);
+
+        $this->assertStringContainsString("'https://prod.example.com' => 'https://copy.example.com'", $output);
+        $this->assertStringNotContainsString('s3cr3t', $output);
+        $this->assertStringNotContainsString('p4ssw0rd', $output);
+    }
+
+    /**
+     * The settings page prints the Environment bar's production URL escaped and without its credentials.
+     */
+    public function test_settings_escape_the_environment_bar_url(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        require_once($CFG->dirroot . '/local/datacleaner/tests/fixtures/fake_envbar.php');
+        $this->setAdminUser();
+        \core\di::set(
+            \local_datacleaner\local\envbar::class,
+            new \local_datacleaner\fake_envbar('https://u:s3cr3t@prod.example.com/"><img src=x onerror=alert(1)>')
+        );
+
+        $page = admin_get_root(true, true)->locate('cleaner_replace_urls');
+        $heading = null;
+        foreach ($page->settings as $setting) {
+            if ($setting->name === 'envbar_heading') {
+                $heading = (string) $setting->description;
+            }
+        }
+
+        $this->assertNotNull($heading);
+        $this->assertStringContainsString('<strong>https://prod.example.com/&quot;&gt;&lt;img', $heading);
+        $this->assertStringNotContainsString('<img', $heading);
+        $this->assertStringNotContainsString('s3cr3t', $heading);
+    }
 }

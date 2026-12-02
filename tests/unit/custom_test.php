@@ -27,13 +27,24 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(\cleaner_custom_sql_post\clean::class)]
 final class custom_test extends advanced_testcase {
     /**
+     * Allow custom SQL as config.php would.
+     *
+     * @return void
+     */
+    public function setUp(): void {
+        global $CFG;
+        parent::setUp();
+        // The custom SQL cleaners run SQL only when config.php allows it; execute_sql_test covers the refusal.
+        $CFG->config_php_settings[\local_datacleaner\lib::CUSTOM_SQL_FLAG_KEY] = true;
+    }
+
+    /**
      * Restore the default dryrun and verbose options for the tests that follow.
      *
      * The cleaner constructor merges its options into a static shared by every cleaner class, which
      * resetAfterTest() does not restore.
      *
      * @return void
-     * @throws coding_exception
      */
     public function tearDown(): void {
         new \cleaner_custom_sql_pre\clean(['verbose' => false, 'dryrun' => false]);

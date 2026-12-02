@@ -70,7 +70,11 @@ if ($hide !== '' || $show !== '') {
     if (!isset($plugins[$pluginname])) {
         throw new \moodle_exception('plugindoesnotexist', 'error');
     }
+    // Recorded in the config changes report, as core's own plugin toggles are: enabling a cleaner changes what
+    // the next wash deletes.
+    $oldstate = get_config('cleaner_' . $pluginname, 'enabled');
     set_config('enabled', $state, 'cleaner_' . $pluginname);
+    add_to_config_log('enabled', $oldstate === false ? null : $oldstate, (int) $state, 'cleaner_' . $pluginname);
     redirect(new moodle_url('/local/datacleaner/index.php'));
 }
 

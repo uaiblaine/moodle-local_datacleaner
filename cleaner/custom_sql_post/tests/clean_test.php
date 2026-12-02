@@ -17,11 +17,14 @@
 namespace cleaner_custom_sql_post;
 
 use advanced_testcase;
+use local_datacleaner\lib;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * The environment SQL runs for the Environment bar environment whose URL is this site's, read through the
- * data cleaner's one reader of local_envbar and its one comparison of sites.
+ * data cleaner's one reader of local_envbar and its one comparison of sites, only when config.php allows custom
+ * SQL; each environment's SQL has a key of its own, the other environments' SQL is deleted, and the settings
+ * page prints the Environment bar's values escaped.
  *
  * @package    cleaner_custom_sql_post
  * @copyright  2026 Anderson Blaine
@@ -33,33 +36,78 @@ final class clean_test extends advanced_testcase {
     const SQL = "INSERT INTO {config} (name, value) VALUES ('dcmarker', 'ran')";
 
     /**
+     * Allow custom SQL in config.php and reset the options a run leaves behind.
+     */
+    protected function setUp(): void {
+        global $CFG;
+        parent::setUp();
+        $this->resetAfterTest(true);
+        require_once($CFG->dirroot . '/local/datacleaner/tests/fixtures/fake_envbar.php');
+        $CFG->config_php_settings[lib::CUSTOM_SQL_FLAG_KEY] = true;
+    }
+
+    /**
+     * Restore the shared options for the tests that follow.
+     */
+    protected function tearDown(): void {
+        new clean(['dryrun' => false, 'verbose' => false, 'reset' => false]);
+        parent::tearDown();
+    }
+
+    /**
+     * Stand for an installed Environment bar with the given environments.
+     *
+     * @param array $environments Map of showtext => matchpattern.
+     */
+    private function set_environments(array $environments): void {
+        $records = [];
+        foreach ($environments as $showtext => $matchpattern) {
+            $records[] = (object) ['showtext' => (string) $showtext, 'matchpattern' => $matchpattern];
+        }
+        \core\di::set(
+            \local_datacleaner\local\envbar::class,
+            new \local_datacleaner\fake_envbar('https://prod.example.com', $records)
+        );
+    }
+
+    /**
      * Stand for an installed Environment bar with one environment, and give it SQL.
      *
      * @param string $matchpattern The URL of the environment.
      */
     private function set_environment(string $matchpattern): void {
-        global $CFG;
-        require_once($CFG->dirroot . '/local/datacleaner/tests/fixtures/fake_envbar.php');
-        \core\di::set(
-            \local_datacleaner\local\envbar::class,
-            new \local_datacleaner\fake_envbar('https://prod.example.com', [
-                (object) ['showtext' => 'Staging', 'matchpattern' => $matchpattern],
-            ])
-        );
+        $this->set_environments(['Staging' => $matchpattern]);
         set_config(clean::get_env_config_key('Staging'), self::SQL, 'cleaner_custom_sql_post');
     }
 
     /**
-     * Run the cleaner for real and say whether the environment SQL ran.
+     * Run the cleaner and say whether the SQL ran.
      *
+     * @param array $options Run options.
+     * @param string|null $output Set to what the run printed.
      * @return bool
      */
-    private function environment_sql_ran(): bool {
+    private function sql_ran(array $options = [], ?string &$output = null): bool {
         global $DB;
         $DB->delete_records('config', ['name' => 'dcmarker']);
-        new clean(['dryrun' => false, 'verbose' => false]);
-        clean::execute();
+        new clean($options + ['dryrun' => false, 'verbose' => false, 'reset' => false]);
+        ob_start();
+        try {
+            clean::execute();
+        } finally {
+            $output = ob_get_clean();
+        }
         return $DB->record_exists('config', ['name' => 'dcmarker']);
+    }
+
+    /**
+     * The host of this site.
+     *
+     * @return string
+     */
+    private function this_host(): string {
+        global $CFG;
+        return 'https://' . parse_url($CFG->wwwroot, PHP_URL_HOST);
     }
 
     /**
@@ -67,24 +115,167 @@ final class clean_test extends advanced_testcase {
      */
     public function test_environment_sql_runs_for_this_site_only(): void {
         global $CFG;
-        $this->resetAfterTest(true);
 
         $this->set_environment('https://other.example.com');
-        $this->assertFalse($this->environment_sql_ran());
+        $this->assertFalse($this->sql_ran());
 
         // Control: this site, spelt with another scheme, a path and capitals, is the same site.
         $host = parse_url($CFG->wwwroot, PHP_URL_HOST);
         $this->set_environment('http://' . strtoupper($host) . '/other/');
-        $this->assertTrue($this->environment_sql_ran());
+        $this->assertTrue($this->sql_ran());
     }
 
     /**
      * Without local_envbar there is no environment and no fatal error.
      */
     public function test_without_envbar_only_the_global_sql_runs(): void {
-        $this->resetAfterTest(true);
         \core\di::set(\local_datacleaner\local\envbar::class, new \local_datacleaner\local\envbar());
         set_config('sql', self::SQL, 'cleaner_custom_sql_post');
-        $this->assertTrue($this->environment_sql_ran());
+        $this->assertTrue($this->sql_ran());
+    }
+
+    /**
+     * Without the config.php flag neither the global SQL nor this environment's runs, and the run says why; a
+     * value of the same name saved in the database does not count. With the flag both run (the control).
+     */
+    public function test_refuses_without_the_custom_sql_flag(): void {
+        global $CFG;
+        unset($CFG->config_php_settings[lib::CUSTOM_SQL_FLAG_KEY]);
+        set_config(lib::CUSTOM_SQL_FLAG_KEY, 1);
+        set_config('sql', self::SQL, 'cleaner_custom_sql_post');
+
+        $this->assertFalse($this->sql_ran([], $output));
+        $this->assertStringContainsString(get_string('customsqlrefused', 'local_datacleaner', lib::CUSTOM_SQL_FLAG_KEY), $output);
+        $this->assertFalse($this->sql_ran(['dryrun' => true], $output));
+        $this->assertStringContainsString(
+            get_string('customsqlwouldrefuse', 'local_datacleaner', lib::CUSTOM_SQL_FLAG_KEY),
+            $output
+        );
+
+        unset_config('sql', 'cleaner_custom_sql_post');
+        $this->set_environment($this->this_host());
+        $this->assertFalse($this->sql_ran());
+
+        $CFG->config_php_settings[lib::CUSTOM_SQL_FLAG_KEY] = true;
+        $this->assertTrue($this->sql_ran());
+    }
+
+    /**
+     * Names that share a slug get keys of their own, so the SQL saved for one environment never runs on another
+     * whose name differs only in punctuation, case or alphabet.
+     */
+    public function test_keys_do_not_collide(): void {
+        $names = ['Staging-1', 'Staging 1', 'staging_1', 'Тест', 'Проба', 'Produção', 'Producao'];
+        $keys = array_map(fn($name) => clean::get_env_config_key($name), $names);
+        $this->assertCount(count($names), array_unique($keys));
+        foreach ($keys as $key) {
+            $this->assertMatchesRegularExpression('/^sql_env_[a-z0-9_]{0,40}_[0-9a-f]{16}$/', $key);
+        }
+
+        // The SQL of Staging-1, another host, does not run on Staging 1, this site.
+        $this->set_environments(['Staging-1' => 'https://other.example.com', 'Staging 1' => $this->this_host()]);
+        set_config(clean::get_env_config_key('Staging-1'), self::SQL, 'cleaner_custom_sql_post');
+        $this->assertFalse($this->sql_ran());
+
+        // Control: the SQL saved for Staging 1 runs.
+        set_config(clean::get_env_config_key('Staging 1'), self::SQL, 'cleaner_custom_sql_post');
+        $this->assertTrue($this->sql_ran());
+    }
+
+    /**
+     * The upgrade moves the SQL of a legacy key to its environment's new key when one environment maps to it,
+     * and leaves a legacy key two environments share, naming them.
+     */
+    public function test_rename_legacy_env_keys(): void {
+        $component = 'cleaner_custom_sql_post';
+        $this->set_environments(['Staging-1' => 'https://a.example.com', 'Staging 1' => 'https://b.example.com',
+            'UAT' => 'https://c.example.com']);
+        set_config('sql_env_staging_1', 'SELECT 1', $component);
+        set_config('sql_env_uat', 'SELECT 2', $component);
+
+        $left = clean::rename_legacy_env_keys();
+
+        $this->assertSame(['sql_env_staging_1' => ['Staging-1', 'Staging 1']], $left);
+        $this->assertSame('SELECT 1', get_config($component, 'sql_env_staging_1'));
+        $this->assertFalse(get_config($component, clean::get_env_config_key('Staging-1')));
+        $this->assertFalse(get_config($component, clean::get_env_config_key('Staging 1')));
+        // Control: the key one environment maps to is moved.
+        $this->assertFalse(get_config($component, 'sql_env_uat'));
+        $this->assertSame('SELECT 2', get_config($component, clean::get_env_config_key('UAT')));
+    }
+
+    /**
+     * After the SQL runs, the SQL saved for the other environments is deleted, this environment's and the global
+     * SQL stay, and a setting whose name only looks like the prefix through a LIKE wildcard stays. The matrix's
+     * keepotherenvironments keeps them, --reset deletes them anyway, and a dry run only counts.
+     */
+    public function test_other_environments_sql_is_deleted(): void {
+        $component = 'cleaner_custom_sql_post';
+        $this->set_environments(['Staging' => $this->this_host(), 'UAT' => 'https://uat.example.com']);
+        $staging = clean::get_env_config_key('Staging');
+        $uat = clean::get_env_config_key('UAT');
+        $seed = function () use ($component, $staging, $uat) {
+            set_config('sql', 'SELECT 1', $component);
+            set_config($staging, 'SELECT 2', $component);
+            set_config($uat, 'SELECT 3', $component);
+            set_config('sqlXenvXlookalike', 'x', $component);
+        };
+
+        $seed();
+        set_config('keepotherenvironments', 1, 'cleaner_environment_matrix');
+        $this->sql_ran();
+        $this->assertSame('SELECT 3', get_config($component, $uat));
+
+        $this->sql_ran(['dryrun' => true], $output);
+        $this->assertSame('SELECT 3', get_config($component, $uat));
+
+        unset_config('keepotherenvironments', 'cleaner_environment_matrix');
+        $this->sql_ran(['dryrun' => true], $output);
+        $this->assertStringContainsString('Would delete the SQL of 1 other environment(s).', $output);
+        $this->assertSame('SELECT 3', get_config($component, $uat));
+
+        $this->sql_ran();
+        $this->assertFalse(get_config($component, $uat));
+        $this->assertSame('SELECT 1', get_config($component, 'sql'));
+        $this->assertSame('SELECT 2', get_config($component, $staging));
+        $this->assertSame('x', get_config($component, 'sqlXenvXlookalike'));
+
+        // The reset option deletes them although the matrix keeps the other environments' values.
+        $seed();
+        set_config('keepotherenvironments', 1, 'cleaner_environment_matrix');
+        $this->sql_ran(['reset' => true]);
+        $this->assertFalse(get_config($component, $uat));
+        $this->assertSame('SELECT 2', get_config($component, $staging));
+    }
+
+    /**
+     * The settings page prints the Environment bar's names and URLs escaped, without credentials, and links only an
+     * http(s) URL.
+     */
+    public function test_settings_escape_the_environment_bar_values(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        $this->setAdminUser();
+        $this->set_environments([
+            '<img src=x onerror=alert(1)>' => 'javascript:alert(1)//"><b>x</b>',
+            'Plain' => 'https://user:s3cr3t@plain.example.com/a"onmouseover="alert(1)',
+        ]);
+
+        $page = admin_get_root(true, true)->locate('cleaner_custom_sql_post');
+        $html = [];
+        foreach ($page->settings as $setting) {
+            $html[$setting->name] = $setting->visiblename . ' | ' . $setting->description;
+        }
+
+        $evil = $html[clean::get_env_config_key('<img src=x onerror=alert(1)>')];
+        $this->assertStringNotContainsString('<img', $evil);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;', $evil);
+        $this->assertStringNotContainsString('href=', $evil);
+        $this->assertStringNotContainsString('<b>', $evil);
+
+        // Control: an http(s) URL is a link, its quote escaped and its credentials gone.
+        $plain = $html[clean::get_env_config_key('Plain')];
+        $this->assertStringContainsString('<a href="https://plain.example.com/a&quot;onmouseover=&quot;alert(1)">', $plain);
+        $this->assertStringNotContainsString('s3cr3t', $plain);
     }
 }
