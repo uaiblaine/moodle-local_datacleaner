@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new \local_datacleaner\admin_setting_sql_textarea(
         'cleaner_custom_sql_post/sql',
         new lang_string('sql', 'cleaner_custom_sql_post'),
-        new lang_string('sqldesc', 'cleaner_custom_sql_post'),
+        new lang_string('sql_desc', 'cleaner_custom_sql_post'),
         '',
         PARAM_RAW
     )
@@ -54,7 +54,7 @@ if (class_exists('\local_envbar\local\envbarlib')) {
             new \local_datacleaner\admin_setting_sql_textarea(
                 'cleaner_custom_sql_post/' . $key,
                 "SQL for '{$env->showtext}'",
-                new lang_string('sqlenvironmentdesc', 'cleaner_custom_sql_post', $env->matchpattern),
+                new lang_string('sqlenvironment_desc', 'cleaner_custom_sql_post', $env->matchpattern),
                 '',
                 PARAM_RAW
             )

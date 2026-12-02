@@ -135,7 +135,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param array $expectedfirst Expected data in the temporary first name table.
      * @param array $expectedlast Expected data in the temporary last name table.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::create_temporary_tables
      */
     #[DataProvider('provider_for_it_creates_sorted_temporary_tables')]
     public function test_it_creates_sorted_temporary_tables($inputdata, $expectedfirst, $expectedlast): void {
@@ -170,8 +169,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that the scrambler requires a table name and fields to be provided.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_table
-     * @covers \local_datacleaner\table_scrambler::get_fields_to_scramble
      */
     public function test_it_requires_a_table_name_and_fields(): void {
         $scrambler = new table_scrambler('table', ['name', 'address']);
@@ -185,7 +182,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param string|null $except Comma-separated list of IDs to scramble; if null or empty, all IDs are scrambled.
      * @param array $expected Expected table data after scrambling.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::execute
      */
     #[DataProvider('provider_for_it_scrambles_names')]
     public function test_it_scrambles_names($except, $expected): void {
@@ -215,7 +211,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that values from records outside the change-only IDs are returned.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_values_to_exclude
      */
     public function test_it_gets_values_to_exclude(): void {
          global $DB;
@@ -241,7 +236,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that scrambling can restrict replacement values to the changed IDs.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::execute
      */
     public function test_it_scrambles_using_only_values_from_changed_ids(): void {
         global $DB;
@@ -276,7 +270,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that an exception is thrown when no prime can be found after the given number.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_after
      */
     public function test_it_throws_an_exception_if_cannot_find_the_next_prime(): void {
         global $CFG;
@@ -293,7 +286,6 @@ final class table_scrambler_test extends advanced_testcase {
      * Tests that the two prime factors returned for 14351 multiply to at least 113 * 127 (= 14351) and at most 127 * 131.
      *
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_factors
      */
     public function test_the_2_prime_factors_for_14351_are_113_127(): void {
         $factors = table_scrambler::get_prime_factors(2, 14351);
@@ -309,7 +301,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param int $number Input number.
      * @param int $expected Expected next prime.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_after
      */
     #[DataProvider('provider_for_the_next_prime_after')]
     public function test_the_next_prime_after($number, $expected): void {
@@ -324,7 +315,6 @@ final class table_scrambler_test extends advanced_testcase {
      * @param int $number Number to factorize.
      * @param int[] $expected Expected array of prime factors.
      * @return void
-     * @covers \local_datacleaner\table_scrambler::get_prime_factors
      */
     #[DataProvider('provider_for_the_prime_factors')]
     public function test_the_prime_factors($count, $number, $expected): void {

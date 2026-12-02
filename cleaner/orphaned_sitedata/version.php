@@ -22,12 +22,13 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 $plugin->version   = 2016122300;
-$plugin->release   = 2016122300;
+$plugin->release   = '2016122300';
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->requires  = 2013111800; // Moodle 2.6 release and upwards.
+$plugin->requires  = 2026100500;
+$plugin->supported = [503, 503];
 $plugin->component = 'cleaner_orphaned_sitedata';
 // Runs after cleaner_sitedata (sortorder 4), so it can remove the file contents that cleaner leaves unreferenced.
 $plugin->sortorder = 180;

@@ -22,10 +22,10 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026010126;
-$plugin->release   = 2026010126;
+$plugin->version   = 2026120100;
+$plugin->release   = '2026010126+uai.1';
 $plugin->maturity  = MATURITY_STABLE;
 $plugin->requires  = 2026100500;
 $plugin->supported = [503, 503];

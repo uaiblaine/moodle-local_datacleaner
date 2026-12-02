@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_email/noemailever',
         new lang_string('noemailever', 'cleaner_email'),
-        new lang_string('noemaileverdesc', 'cleaner_email'),
+        new lang_string('noemailever_desc', 'cleaner_email'),
         0
     )
 );
@@ -41,7 +41,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/divertallemailsto',
         new lang_string('divertallemailsto', 'cleaner_email'),
-        new lang_string('divertallemailstodesc', 'cleaner_email'),
+        new lang_string('divertallemailsto_desc', 'cleaner_email'),
         ''
     )
 );
@@ -50,7 +50,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/divertallemailsexcept',
         new lang_string('divertallemailsexcept', 'cleaner_email'),
-        new lang_string('divertallemailsexceptdesc', 'cleaner_email'),
+        new lang_string('divertallemailsexcept_desc', 'cleaner_email'),
         ''
     )
 );
@@ -60,7 +60,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffix',
         new lang_string('emailsuffix', 'cleaner_email'),
-        new lang_string('emailsuffixdesc', 'cleaner_email'),
+        new lang_string('emailsuffix_desc', 'cleaner_email'),
         '.invalid'
     )
 );
@@ -71,7 +71,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffixignore',
         new lang_string('emailsuffixignore', 'cleaner_email'),
-        new lang_string('emailsuffixignoredesc', 'cleaner_email'),
+        new lang_string('emailsuffixignore_desc', 'cleaner_email'),
         '',
     )
 );

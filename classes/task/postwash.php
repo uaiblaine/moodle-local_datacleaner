@@ -37,7 +37,7 @@ class postwash extends \core\task\scheduled_task {
      * @return string The task name.
      */
     public function get_name() {
-        return get_string('scheduledstaskpostwash', 'local_datacleaner');
+        return get_string('postwashtask', 'local_datacleaner');
     }
 
     /**

@@ -24,10 +24,9 @@
 
 $string['name'] = 'Config name';
 $string['names'] = 'Config items to delete';
-$string['namesdesc'] = 'A list of config item names, one per line, which if matched will be deleted. You can use the % wildcard to match multiple names.';
+$string['names_desc'] = 'A list of config item names, one per line, which if matched will be deleted. You can use the % wildcard to match multiple names.';
 $string['pluginname'] = 'Delete config';
 $string['privacy:metadata'] = 'The cleaner config plugin does not store any personal data.';
 $string['vals'] = 'Config values to delete';
-$string['valsdesc'] = 'A list of config item values, one per line, which if found in any config item will be deleted. You can use the % wildcard to match multiple values.';
-
+$string['vals_desc'] = 'A list of config item values, one per line, which if found in any config item will be deleted. You can use the % wildcard to match multiple values.';
 $string['value'] = 'Config value to be deleted';

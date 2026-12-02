@@ -24,18 +24,15 @@
  */
 
 $string['deletemetadata'] = 'Clean metadata';
-$string['deletemetadatadesc'] = 'Clean cron related metadata, such as locks, fail delay and timestarts.';
+$string['deletemetadata_desc'] = 'Clean cron related metadata, such as locks, fail delay and timestarts.';
 $string['pluginname'] = 'Cron cleaner';
 $string['privacy:metadata'] = 'The cron cleaner plugin does not store any personal data.';
-
 $string['rescheduletasks'] = 'Reschedule tasks';
-$string['rescheduletasksdesc'] = 'Reset the next run time of each task according to their configuration.';
-
+$string['rescheduletasks_desc'] = 'Reset the next run time of each task according to their configuration.';
 $string['scheduledtasks'] = 'Scheduled tasks';
-$string['scheduledtasksdesc'] = 'Select the scheduled tasks to run when performing a clean.';
-
+$string['scheduledtasks_desc'] = 'Select the scheduled tasks to run when performing a clean.';
 $string['taskaction'] = 'Task action';
+$string['taskaction_desc'] = 'What to do with the selected scheduled tasks after cleaning.<br/><b>Note:</b> Running tasks immediately is considered experimental. It may not work, in which case you should select to run at the next cron instead.';
 $string['taskaction_immediate'] = 'Run selected tasks immediately';
 $string['taskaction_nextcron'] = 'Run selected tasks on next cron';
 $string['taskaction_none'] = 'Do nothing';
-$string['taskactiondesc'] = 'What to do with the selected scheduled tasks after cleaning.<br/><b>Note:</b> Running tasks imeediately is considered experimental. It may not work, in which case you should select to run at the next cron instead.';

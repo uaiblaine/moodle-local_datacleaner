@@ -23,14 +23,14 @@
  */
 
 $string['deletebackups'] = 'Delete backups';
-$string['deletebackupsdesc'] = 'Delete all backups (orphaned or not) from site data and the files table.';
+$string['deletebackups_desc'] = 'Delete all backups (orphaned or not) from site data and the files table.';
 $string['deletecachedfiles'] = 'Delete cached files';
-$string['deletecachedfilesdesc'] = 'Delete all cached files.';
+$string['deletecachedfiles_desc'] = 'Delete all cached files.';
 $string['deleteorphanedfiles'] = 'Delete orphaned files';
-$string['deleteorphanedfilesdesc'] = 'Delete all orphaned files in site data that are no longer referenced in the database.';
+$string['deleteorphanedfiles_desc'] = 'Delete all orphaned files in site data that are no longer referenced in the database.';
 $string['deletetmpfiles'] = 'Delete temporary files';
-$string['deletetmpfilesdesc'] = 'Delete all temporary files.';
-$string['errordeletingfile'] = "ERROR\n\n*** Cound not delete: {\$a}\n\n";
+$string['deletetmpfiles_desc'] = 'Delete all temporary files.';
+$string['errordeletingfile'] = "ERROR\n\n*** Could not delete: {\$a}\n\n";
 $string['pluginname'] = 'Cleanup orphaned sitedata';
 $string['privacy:metadata'] = 'The cleaner orphaned sitedata plugin does not store any personal data.';
 $string['willdeletebackups'] = 'Will delete {$a} backup file(s).';

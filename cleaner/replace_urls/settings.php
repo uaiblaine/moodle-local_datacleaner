@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -43,7 +43,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_replace_urls/origsiteurl',
         new lang_string('origsiteurl', 'cleaner_replace_urls'),
-        new lang_string('origsiteurldesc', 'cleaner_replace_urls'),
+        new lang_string('origsiteurl_desc', 'cleaner_replace_urls'),
         '',
         PARAM_URL
     )
@@ -53,7 +53,7 @@ $settings->add(
     new admin_setting_configtext(
         'cleaner_replace_urls/newsiteurl',
         new lang_string('newsiteurl', 'cleaner_replace_urls'),
-        new lang_string('newsiteurldesc', 'cleaner_replace_urls'),
+        new lang_string('newsiteurl_desc', 'cleaner_replace_urls'),
         '',
         PARAM_URL
     )
@@ -65,7 +65,7 @@ $settings->add(
     new admin_setting_configtextarea(
         'cleaner_replace_urls/skiptables',
         new lang_string('skiptables', 'cleaner_replace_urls'),
-        new lang_string('skiptablesdesc', 'cleaner_replace_urls'),
+        new lang_string('skiptables_desc', 'cleaner_replace_urls'),
         $defaultskiptables,
         PARAM_TEXT,
         60,
@@ -77,7 +77,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_replace_urls/cleanconfig',
         new lang_string('cleanconfig', 'cleaner_replace_urls'),
-        new lang_string('cleanconfigdesc', 'cleaner_replace_urls'),
+        new lang_string('cleanconfig_desc', 'cleaner_replace_urls'),
         0
     )
 );
@@ -86,7 +86,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_replace_urls/cleanwysiwyg',
         new lang_string('cleanwysiwyg', 'cleaner_replace_urls'),
-        new lang_string('cleanwysiwygdesc', 'cleaner_replace_urls'),
+        new lang_string('cleanwysiwyg_desc', 'cleaner_replace_urls'),
         1
     )
 );
@@ -95,7 +95,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_replace_urls/cleantext',
         new lang_string('cleantext', 'cleaner_replace_urls'),
-        new lang_string('cleantextdesc', 'cleaner_replace_urls'),
+        new lang_string('cleantext_desc', 'cleaner_replace_urls'),
         1
     )
 );

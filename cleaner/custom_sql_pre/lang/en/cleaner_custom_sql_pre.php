@@ -25,4 +25,4 @@
 $string['pluginname'] = 'Execute custom database query at pre-wash';
 $string['privacy:metadata'] = 'The cleaner custom pre-wash database query plugin does not store any personal data.';
 $string['sql'] = 'SQL';
-$string['sqldesc'] = 'SQL to be executed at the end of pre-wash.';
+$string['sql_desc'] = 'SQL to be executed at the end of pre-wash.';

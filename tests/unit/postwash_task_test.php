@@ -31,7 +31,7 @@ final class postwash_task_test extends advanced_testcase {
      */
     public function test_get_name(): void {
         $task = new postwash();
-        $this->assertEquals(get_string('scheduledstaskpostwash', 'local_datacleaner'), $task->get_name());
+        $this->assertEquals(get_string('postwashtask', 'local_datacleaner'), $task->get_name());
     }
 
     /**

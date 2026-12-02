@@ -24,14 +24,14 @@
 
 use cleaner_config\clean;
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if ($ADMIN->fulltree) {
     $settings->add(
         new admin_setting_configtextarea(
             'cleaner_config/names',
             new lang_string('names', 'cleaner_config'),
-            new lang_string('namesdesc', 'cleaner_config'),
+            new lang_string('names_desc', 'cleaner_config'),
             "siteidentifier\n%salt%",
             PARAM_RAW,
             60,
@@ -72,7 +72,7 @@ if ($ADMIN->fulltree) {
         new admin_setting_configtextarea(
             'cleaner_config/vals',
             new lang_string('vals', 'cleaner_config'),
-            new lang_string('valsdesc', 'cleaner_config') . "<br>\n" . html_writer::table($table),
+            new lang_string('vals_desc', 'cleaner_config') . "<br>\n" . html_writer::table($table),
             'test',
             PARAM_RAW,
             60,

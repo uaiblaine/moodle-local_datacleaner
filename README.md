@@ -1,23 +1,77 @@
-[![Build Status](https://github.com/catalyst/moodle-local_datacleaner/actions/workflows/ci.yml/badge.svg?branch=MOODLE_500_STABLE)](https://github.com/catalyst/moodle-local_datacleaner/actions/workflows/ci.yml?query=branch%3AMOODLE_500_STABLE)
+[![ci](https://github.com/uaiblaine/moodle-local_datacleaner/actions/workflows/ci.yml/badge.svg?branch=MOODLE_503_STABLE)](https://github.com/uaiblaine/moodle-local_datacleaner/actions/workflows/ci.yml?query=branch%3AMOODLE_503_STABLE)
 
 # DataCleaner Moodle Module
 
 Moodle DataCleaner is an anonymiser of your Moodle data.
 
-## Branches ##
+## This fork
 
-The following maps the plugin version to use depending on your Moodle version.
+This repository is a fork of
+[catalyst/moodle-local_datacleaner](https://github.com/catalyst/moodle-local_datacleaner) that supports
+**Moodle 5.3 only** (PHP 8.3+). Its default branch, `MOODLE_503_STABLE`, is upstream's `MOODLE_500_STABLE`
+with the changes listed in [FORK.md](FORK.md); bugs that are not specific to this fork belong upstream.
 
-| Moodle verion        | Branch            |
-|----------------------|-------------------|
-| Moodle 5.0 and above | MOODLE_500_STABLE |
-| Moodle 3.11 to 4.5   | MOODLE_311_STABLE |
+| Moodle version | Branch |
+|---|---|
+| Moodle 5.3 (this fork) | `MOODLE_503_STABLE` |
 
-The following maps the plugin version to use depending on your Totara version.
+**This plugin is destructive by design.** It deletes and scrambles personal data, courses, files and
+configuration on the site it runs on. It exists to wash a refreshed copy of production and must never
+run on the production site itself. Read "Safeguards" below before installing it.
 
-| Totara verion     | Branch             |
-| ----------------- | -------------------|
-| Totara 13         | TOTARA_13          |
+What an administrator needs to know before installing it:
+
+- **Tables.** The plugin and its 19 cleaner subplugins keep three tables:
+  - `cleaner_environment_matrix` (subplugin `cleaner_environment_matrix`): one row per environment, with
+    its name (`environment`) and its site URL (`wwwroot`), refreshed from the `local_envbar` environments.
+  - `cleaner_environment_matrixd`: one row per setting overridden for an environment: the environment
+    (`envid`; -1 stands for production), the config plugin name and config name, the value to set
+    (`value`) and whether the field is a text area. **The values are copies of site settings and may be
+    secrets** such as API keys and passwords. On the production site, production values of password
+    settings, of the admin presets "sensible settings" list and of settings forced in `config.php` are
+    redacted; values entered for other environments are stored as typed. Treat database backups and
+    copies of this table as sensitive.
+  - `cleaner_scheduled_tasks` (subplugin `cleaner_scheduled_tasks`): the scheduled tasks selected to be
+    disabled during a wash (the task's id and when the selection was saved).
+
+  The rest of the state is core configuration (the saved production URL `original_wwwroot` and the
+  settings below) and core caches (`courses` and `schema`, cleared with the cache purge).
+- **Capabilities.** None declared. Every page (the management page, each cleaner's settings page and the
+  environment matrix and scheduled-tasks forms) requires `moodle/site:config`, through the admin pages.
+- **Settings.** Under Site administration > Plugins > Local plugins > Data cleaner > General settings:
+  `local_datacleaner/original_wwwroot` (Production site URL, stored base64-encoded so a database-wide
+  search and replace of the URL leaves it intact), `local_datacleaner/mismatch_threshold`
+  (Mismatch threshold, a percentage) and `local_datacleaner/enable_postwash` (Enable postwash). Each
+  cleaner has its own settings page and an enabled flag (`cleaner_<name>/enabled`); a cleaner whose flag
+  is off does not run.
+- **Scheduled tasks.** `local_datacleaner\task\postwash` ("Data cleaner postwash task", 02:00 on
+  Sundays) re-runs the post-wash cleaners on a washed site. It ships **disabled**. A post-wash run from
+  the CLI enables it when `enable_postwash` is on; it disables itself after a run once that setting is
+  off. It runs the same safety checks as the CLI.
+- **Dependencies.** None required. `local_envbar` is an optional soft dependency: the environment matrix
+  and the per-environment SQL of the post-wash SQL cleaner list the environments it defines, and the
+  matrix page asks for it when it is missing. The URL replacement cleaner uses its production URL when
+  available.
+- **Safeguards.** Washing is refused unless all three hold (`cli/lib.php`, `safety_checks()`, and
+  `classes/lib.php`):
+  1. a production site URL has been saved (it is saved the first time an administrator opens
+     `local/datacleaner/` on the production site, and on install);
+  2. `$CFG->wwwroot` is not that URL;
+  3. `$CFG->local_datacleaner_allowexecution` is set to a true value **in `config.php`** (a value kept in
+     the database does not count).
+
+  The scripts are command-line only (there is no web interface that washes). The post-wash scheduled
+  task runs the same checks and throws when they fail. The `--force` flag of `cli/clean.php` and of the
+  environment matrix script skips these checks, so it must never be given on a production site. Never set
+  the `config.php` flag on a production site or on a stack shared with others.
+- **Personal data.** The plugin stores none (it declares a null privacy provider). It deletes and
+  scrambles personal data (users, grades, logs, completion, e-mail addresses, files) on the copy it
+  washes.
+- **Several web nodes.** The `config.php` flag is per node: set it only on the nodes of the washed
+  environment, and run the CLI on one node. The wash also deletes and replaces files under `$CFG->dataroot`
+  (orphaned, cached, temporary and backup files, placeholder files and the MUC configuration file), so
+  on a shared dataroot it affects every node, and the shared dataroot must belong to the copy, not to
+  production.
 
 ## How it works
 
@@ -111,6 +165,15 @@ Enable the sub-plugin options to clean the corresponding data area.
 
 Enable this sub-plugin to clean core configuration settings.
 
+#### Cron cleaner:
+
+Enable this sub-plugin to clean duties relating to cron and scheduled tasks:
+
+* Clean metadata for scheduled tasks, including locks, fail delays and start times.
+* Clean the adhoc tasks queue.
+* Reschedule tasks.
+* Have a list of selected tasks that are run during a clean.
+
 #### Remove config:
 
 Enable this sub-plugin to clean configuration settings. This has its own Settings page.
@@ -159,7 +222,7 @@ Also this will allow you to configure following Moodle settings:
 
 This facilitates searching values in the {config} and {config_plugins} tables to allow setting those values. Useful for scrubbing API keys to prevent them calling home on a development environment.
 
-The data cleaner `Production Site URL` and the Environment bar `Production wwwroot` must both be set, and be the same.
+The data cleaner `Production site URL` and the Environment bar `Production wwwroot` must both be set, and be the same.
 If they are not, the matrix page displays a warning instead of the matrix, and the cleaner prints a warning.
 
 On the production site, the production values of secrets (password settings and the admin presets
@@ -199,3 +262,14 @@ Run the cli script with --help for more options:
 sudo -u apache /usr/bin/php /<your_moodle_directory>/local/datacleaner/cli/clean.php --help
 ```
 
+## Writing a cleaner
+
+A cleaner can do almost anything. But they broadly fit into a few categories:
+
+* A cleaner deletes data.
+* A cleaner transforms data, by inserting random data or randomizing the existing data.
+
+As a general rule for speed, all the data removal steps should be run first so we aren't wasting time
+transforming them only to be deleted later. Each cleaner has a sort order which reflects this order; a good
+rule of thumb is to use the `CONTEXT_` numbers, so `CONTEXT_SYSTEM` (10) cleaners run first, then
+`CONTEXT_USER` (30) and so on.

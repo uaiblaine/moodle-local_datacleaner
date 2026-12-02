@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_completion/deleteactivitycompletion',
         new lang_string('deleteactivitycompletion', 'cleaner_completion'),
-        new lang_string('deleteactivitycompletiondesc', 'cleaner_completion'),
+        new lang_string('deleteactivitycompletion_desc', 'cleaner_completion'),
         1
     )
 );
@@ -41,7 +41,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_completion/deletecoursecompletion',
         new lang_string('deletecoursecompletion', 'cleaner_completion'),
-        new lang_string('deletecoursecompletiondesc', 'cleaner_completion'),
+        new lang_string('deletecoursecompletion_desc', 'cleaner_completion'),
         1
     )
 );
@@ -74,7 +74,7 @@ $settings->add(
     new admin_setting_configmulticheckbox(
         'cleaner_completion/categories',
         new lang_string('categories', 'cleaner_completion'),
-        new lang_string('categoriesdesc', 'cleaner_completion'),
+        new lang_string('categories_desc', 'cleaner_completion'),
         $defaultcategories,
         $categoriesbyname,
     )
@@ -138,7 +138,7 @@ $settings->add(
     new admin_setting_configtextarea(
         'cleaner_completion/courses',
         new lang_string('courses', 'cleaner_completion'),
-        new lang_string('coursesdesc', 'cleaner_completion') . "<br>\n" . html_writer::table($table),
+        new lang_string('courses_desc', 'cleaner_completion') . "<br>\n" . html_writer::table($table),
         "",
         PARAM_RAW,
         60,

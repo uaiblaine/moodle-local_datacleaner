@@ -23,14 +23,14 @@
  */
 
 $string['categories'] = 'Categories';
-$string['categoriesdesc'] = 'Delete completion data for the courses in the selected categories only. If not selected all categories will be processed.';
+$string['categories_desc'] = 'Delete completion data for the courses in the selected categories only. If not selected all categories will be processed.';
 $string['category'] = 'Category';
 $string['coursename'] = 'Full name of course to keep completion';
 $string['courses'] = 'Courses to skip';
-$string['coursesdesc'] = 'Shortname of courses that should never be cleaned, separated by a new line.';
+$string['courses_desc'] = 'Shortname of courses that should never be cleaned, separated by a new line.';
 $string['deleteactivitycompletion'] = 'Delete activity completion';
-$string['deleteactivitycompletiondesc'] = 'Delete activity completion.';
+$string['deleteactivitycompletion_desc'] = 'Delete activity completion.';
 $string['deletecoursecompletion'] = 'Delete course completion';
-$string['deletecoursecompletiondesc'] = 'Delete course completion.';
+$string['deletecoursecompletion_desc'] = 'Delete course completion.';
 $string['pluginname'] = 'Clean completion';
 $string['privacy:metadata'] = 'The cleaner completion plugin does not store any personal data.';

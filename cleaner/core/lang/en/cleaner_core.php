@@ -23,13 +23,10 @@
  */
 
 $string['deletemucfile'] = 'Delete muc file';
-$string['deletemucfiledesc'] = 'Delete the muc configuration file.';
+$string['deletemucfile_desc'] = 'Delete the muc configuration file.';
 $string['pluginname'] = 'Cleanup core';
 $string['privacy:metadata'] = 'The cleaner core plugin does not store any personal data.';
-
-
 $string['willdeletemuc'] = 'Will delete muc file.';
 $string['willtruncatetables'] = 'Will truncate {$a} tables.';
 $string['woulddeletemuc'] = 'Would delete muc file.';
-
 $string['wouldtruncatetables'] = 'Would truncate {$a} tables.';

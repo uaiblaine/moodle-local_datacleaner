@@ -23,7 +23,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -33,7 +33,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_cron/deletemetadata',
         new lang_string('deletemetadata', 'cleaner_cron'),
-        new lang_string('deletemetadatadesc', 'cleaner_cron'),
+        new lang_string('deletemetadata_desc', 'cleaner_cron'),
         1
     )
 );
@@ -42,7 +42,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_cron/rescheduletasks',
         new lang_string('rescheduletasks', 'cleaner_cron'),
-        new lang_string('rescheduletasksdesc', 'cleaner_cron'),
+        new lang_string('rescheduletasks_desc', 'cleaner_cron'),
         1
     )
 );
@@ -58,7 +58,7 @@ $settings->add(
     new admin_setting_configmultiselect(
         'cleaner_cron/scheduledtasks',
         new lang_string('scheduledtasks', 'cleaner_cron'),
-        new lang_string('scheduledtasksdesc', 'cleaner_cron'),
+        new lang_string('scheduledtasks_desc', 'cleaner_cron'),
         [],
         $taskoptions
     )
@@ -68,7 +68,7 @@ $settings->add(
     new admin_setting_configselect(
         'cleaner_cron/taskaction',
         new lang_string('taskaction', 'cleaner_cron'),
-        new lang_string('taskactiondesc', 'cleaner_cron'),
+        new lang_string('taskaction_desc', 'cleaner_cron'),
         \cleaner_cron\clean::TASKACTION_NONE,
         [
             \cleaner_cron\clean::TASKACTION_NONE => new lang_string('taskaction_none', 'cleaner_cron'),

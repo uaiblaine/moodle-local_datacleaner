@@ -25,8 +25,9 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->version   = 2026010104;
-$plugin->release   = 2026010104;
+$plugin->release   = '2026010104';
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->requires  = 2013111800; // Moodle 2.6 release and upwards.
+$plugin->requires  = 2026100500;
+$plugin->supported = [503, 503];
 $plugin->component = 'cleaner_environment_matrix';
 $plugin->sortorder = 200;

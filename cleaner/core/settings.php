@@ -22,7 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die;
+defined('MOODLE_INTERNAL') || die();
 
 if (!$ADMIN->fulltree) {
     return;
@@ -32,7 +32,7 @@ $settings->add(
     new admin_setting_configcheckbox(
         'cleaner_core/deletemucfile',
         new lang_string('deletemucfile', 'cleaner_core'),
-        new lang_string('deletemucfiledesc', 'cleaner_core'),
+        new lang_string('deletemucfile_desc', 'cleaner_core'),
         1
     )
 );
