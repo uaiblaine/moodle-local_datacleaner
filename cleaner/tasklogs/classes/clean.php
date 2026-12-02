@@ -30,7 +30,6 @@ class clean extends \local_datacleaner\clean {
     public static function execute() {
         global $DB;
 
-        // Get on with the real work!
         if (self::$options['dryrun']) {
             echo "Would delete all task logs.\n";
         } else {

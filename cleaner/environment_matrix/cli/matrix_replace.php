@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings for Environment matrix.
+ * CLI script that applies the environment matrix on its own, without the other cleaners.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -72,7 +72,8 @@ if ($options['help']) {
 
 $options['dryrun'] = 0;
 
-// Never run on production unless forced. Exits if this is the production site.
+// Unless forced, safety_checks() exits on the production site, when no production URL is saved,
+// or when config.php does not enable local_datacleaner_allowexecution.
 if ($options['force']) {
     print_message("Safety checks skipped due to --force command line option.\n", true);
     if ($options['reset'] && \local_datacleaner\lib::is_original_wwwroot()) {
@@ -84,7 +85,7 @@ if ($options['force']) {
 
 $cleaner = new cleaner_environment_matrix\clean();
 
-// Cheat a little.
+// The options live in a protected static property of the cleaner; replace them with exactly the CLI options.
 $reflection = new \ReflectionProperty(get_class($cleaner), 'options');
 $reflection->setAccessible(true);
 $reflection->setValue($cleaner, $options);

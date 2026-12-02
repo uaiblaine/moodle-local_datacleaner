@@ -71,7 +71,7 @@ final class clean_test extends \advanced_testcase {
 
     /**
      * clean_metadata() should scrub running metadata, empty the ad-hoc queue and
-     * remove only the cleaner_ lock rows.
+     * remove only the cron_ lock rows.
      */
     public function test_clean_metadata_scrubs_running_state(): void {
         global $DB;

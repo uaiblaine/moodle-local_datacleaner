@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Upgrade script for clener_environment_matrix
+ * Upgrade script for cleaner_environment_matrix.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>

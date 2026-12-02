@@ -42,6 +42,8 @@ final class username_clean_test extends \advanced_testcase {
 
     /**
      * Function execute() must not abort when an account already holds a target username.
+     *
+     * The account holding it is cleaned too, so it ends on its own target username.
      */
     public function test_execute_renames_account_holding_target_username(): void {
         global $DB;

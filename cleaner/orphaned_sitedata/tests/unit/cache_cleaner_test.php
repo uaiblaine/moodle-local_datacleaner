@@ -46,8 +46,7 @@ final class cache_cleaner_test extends orphaned_sitedata_testcase {
      */
     public function test_it_runs(): void {
         self::resetAfterTest(true);
-        // It is only testing if the call is not exploding.
-        // It is a fairly complex to test caches and we are only making Moodle API calls.
+        // Smoke test only: the cleaner just calls core's cache purge APIs.
         $this->execute(new cache_cleaner(false));
     }
 
@@ -55,8 +54,8 @@ final class cache_cleaner_test extends orphaned_sitedata_testcase {
      * Tests that the cache cleaner runs without modifying state in dry run mode.
      */
     public function test_it_runs_in_dry_mode(): void {
-        // By not calling self::resetAfterTest() we ensure this test cannot modify DB or $CFG.
-        // If caches are cleaned, it will fail because it changes DB and $CFG.
+        // No resetAfterTest(): a real purge writes config (theme and JS revisions), and the
+        // unexpected-change check at the end of the test then fails it.
         $this->execute(new cache_cleaner(true));
     }
 }

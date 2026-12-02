@@ -61,8 +61,7 @@ class clean extends \local_datacleaner\clean {
         $params = [];
         if ($allcontextlevels == false) {
             if (empty($contextlevels)) {
-                // They don't want to delete anything. This shouldn't happen as we default to USER.
-                // This is here just in case the logic above changes.
+                // Unreachable while $contextlevels defaults to [CONTEXT_USER]; kept as a guard.
                 printf("\n\r " . get_string('checkcontextsettings', 'cleaner_sitedata') . "\n");
                 $wherearray[] = '1 = 2';
             } else {
@@ -121,7 +120,6 @@ class clean extends \local_datacleaner\clean {
         } else {
             if ($count > 0) {
                 self::new_task($count);
-                // Instantiate once - i.e. not inside the foreach loop.
                 $fs = get_file_storage();
 
                 foreach ($results as $result) {
@@ -144,11 +142,11 @@ class clean extends \local_datacleaner\clean {
                         printf("\n\n\r " . get_string('willreplace', 'cleaner_sitedata', $info) . "\n");
                     }
 
-                    // Copy the placeholder file to sitedata.
+                    // Add the placeholder to the file pool once per mimetype; every matching record
+                    // then shares its contenthash.
                     $source = $CFG->dirroot . '/local/datacleaner/cleaner/sitedata/fixtures/' . $placeholderfilename;
 
                     try {
-                        // Copy the file to sitedata.
                         [$contenthash, $filesize, $newfile] = $fs->add_file_to_pool($source);
                     } catch (\Exception $e) {
                         printf("\r " . get_string('filecopyerror', 'cleaner_sitedata') . "\n");

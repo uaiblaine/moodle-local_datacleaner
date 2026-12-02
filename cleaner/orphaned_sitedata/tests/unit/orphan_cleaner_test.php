@@ -90,7 +90,7 @@ final class orphan_cleaner_test extends orphaned_sitedata_testcase {
     }
 
     /**
-     * Creates a test file in the orphanfiles area.
+     * Creates a test file in component 'course', path '/orphanfiles/'.
      *
      * @param string $filename The filename to create.
      * @return stored_file The created file object.

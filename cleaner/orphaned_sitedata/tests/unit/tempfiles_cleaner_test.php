@@ -28,7 +28,7 @@ require_once($CFG->libdir . '/adminlib.php');
 require_once(__DIR__ . '/orphaned_sitedata_testcase.php');
 
 /**
- * cache_cleaner test class.
+ * tempfiles_cleaner test class.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Daniel Thee Roperto <daniel.roperto@catalyst-au.net>

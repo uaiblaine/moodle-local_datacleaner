@@ -21,52 +21,57 @@ use core\base;
 /**
  * Add cascade delete constraints to the database schema based on field names.
  *
+ * Moodle declares no ON DELETE CASCADE foreign keys, so deleting users or courses row by row through
+ * the APIs is slow. This class guesses the references from the install.xml field names (e.g. a userid
+ * field references user.id), adds them as ON DELETE CASCADE foreign keys for the wash, and drops them
+ * again at shutdown. The index statements and the error-text checks are PostgreSQL syntax.
+ *
  * @package    local_datacleaner
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class schema_add_cascade_delete extends clean {
     /**
-     * Constraint removal queries.
+     * Statements that drop the constraints and indexes added so far; {@see revert()} runs them.
      *
      * @var array
      */
     protected static $constraintremovalqueries = [];
 
     /**
-     * Unrelated.
+     * Names of the tables, as keys, with no field that looks like a reference to a processed parent
+     * table; listed in verbose mode. A table leaves the list on the name match, even when its foreign
+     * key could not be added.
      *
      * @var array
      */
     protected static $unrelated = [];
 
     /**
-     * Depth.
+     * Recursion depth of {@see execute()}; the summary prints when it returns to 0.
      *
      * @var int
      */
     protected static $depth = 0;
 
     /**
-     * Num indices.
+     * Indexes a dry run would add.
      *
      * @var int
      */
     protected static $numindices = 0;
 
     /**
-     * Num cascade deletes.
+     * Cascade deletes a dry run would add.
      *
      * @var int
      */
     protected static $numcascadedeletes = 0;
 
     /**
-     * Defines a table of candidate foreign keys that are actually not foreign keys.
+     * Fields whose names look like a reference to the parent's id but are not, as [parent][child][field].
      *
-     * Defines an entry for each [parent][child][field] that is proscribed.
-     *
-     * Note: This table is not exhaustive. Add any that are discovered here.
+     * For example competency_usercomp.grade is the competency's own grade, not a grade_grades id. Not exhaustive.
      */
     protected const NOT_FOREIGN_KEYS = [
         'grade_grades' => [
@@ -80,7 +85,8 @@ class schema_add_cascade_delete extends clean {
     /**
      * Returns whether its OK to create a foreign key for this parent/child/field combo.
      *
-     * Note: A true response is really a maybe.
+     * True only means the combination is not in {@see NOT_FOREIGN_KEYS}; {@see try_add_cascade_delete()}
+     * still checks the data.
      *
      * @param string $parenttable
      * @param string $childtable
@@ -92,10 +98,11 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Based on get_install_xml_schema in lib/ddl/database_manager.php.
+     * Read the install.xml files of core and every plugin into one structure.
      *
-     * Reads the install.xml files for Moodle core and modules and returns an array of
-     * xmldb_structure object with xmldb_table from these files.
+     * Based on {@see \database_manager::get_install_xml_schema()}. Kept in the local_datacleaner/schema
+     * application cache.
+     *
      * @return xmldb_structure schema from install.xml files
      */
     private static function get_xml_schema() {
@@ -133,7 +140,7 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Add a database SQL query to be passed to $DB->execute() later
+     * Queue an undo statement for {@see revert()}; a call on an empty queue registers revert() as a shutdown function.
      *
      * @param string $query The string to save
      */
@@ -209,6 +216,11 @@ class schema_add_cascade_delete extends clean {
     /**
      * Try to add a cascade delete.
      *
+     * Child rows whose field matches no parent id would make the foreign key fail, so they are deleted
+     * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
+     * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
+     * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
+     *
      * @param string $parent The parent (one) table in the relationship.
      * @param string $tablename The child (many) table in the relationship.
      * @param string $fieldname The child field that may contain the parent id.
@@ -229,7 +241,7 @@ class schema_add_cascade_delete extends clean {
             $mismatchlimit = isset($config->mismatch_threshold) ? $config->mismatch_threshold : 5;
 
             if ($mismatchlimit) {
-                /* Before we try to add the index, look for records that will prevent it */
+                // Count the orphaned child rows that would make the foreign key fail.
                 self::debug("Checking for mismatches between {$parent} and {$tablename}.{$fieldname}.\r");
                 $conflicts = $DB->count_records_sql(
                     "SELECT COUNT('x') FROM {{$tablename}}
@@ -297,10 +309,11 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Add cascade deletion to courseIDs.
+     * Add cascade deletes from $parent to every table with a field that looks like a reference to it,
+     * then recurse into those tables. Each table is visited once per request.
      *
      * @param string $parent The parent table to process.
-     * @param \schema|null $schema Optional database schema object.
+     * @param \xmldb_structure|null $schema Schema of every table; null to load it, as the top-level call does.
      * @return void
      */
     public static function execute($parent = 'user', $schema = null) {
@@ -351,17 +364,14 @@ class schema_add_cascade_delete extends clean {
         $checks = self::get_checks_for_parent_table($parent);
         $torecurseinto = [];
 
-        // Iterate over tables in the schema ...
         foreach ($schema->getTables() as $table) {
             $tablename = $table->getName();
             if ($tablename == $parent) { // Skip self.
                 continue;
             }
             $fields = $table->getFields();
-            // ... and over fields in the table ...
             foreach ($fields as $field) {
                 $fieldname = $field->getName();
-                // ... looking for a field of interest ...
                 $willuse = self::will_use_table($checks, $fieldname);
 
                 if ($willuse) {
@@ -418,7 +428,9 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Remove cascade deletion from courseIDs.
+     * Drop the constraints and indexes this request added, newest first.
+     *
+     * Registered as a shutdown function by {@see add_constraint_removal_query()}.
      */
     public static function revert() {
         global $DB;

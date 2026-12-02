@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Add page to admin menu.
+ * Admin tree: the Data cleaner category with its management page, general settings and each cleaner's settings.
  *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
@@ -24,7 +24,7 @@
 
 defined('MOODLE_INTERNAL') || die;
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 

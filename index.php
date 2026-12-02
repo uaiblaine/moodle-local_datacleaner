@@ -15,8 +15,9 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
+ * Admin page listing the cleaner subplugins, to enable, disable, configure or uninstall each one.
  *
- * Datacleaner index file, used to display the admin page for datacleaner.
+ * Visiting it also saves this site's URL as the production URL when none is saved yet.
  *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
@@ -29,18 +30,14 @@ require_once($CFG->libdir . '/tablelib.php');
 
 admin_externalpage_setup('local_datacleaner');
 
-// Save the wwwroot for checking from the CLI that we're not in prod.
+// Save the production URL that safety_checks() compares against; see xmldb_local_datacleaner_install().
 if (!isset($CFG->original_wwwroot)) {
     $originalwwwroot = base64_encode($CFG->wwwroot);
     set_config('original_wwwroot', $originalwwwroot);
 }
 
-// Allows the admin to configure subplugins (enable/disable, configure).
-
 $hide     = optional_param('hide', '', PARAM_ALPHAEXT);
 $show     = optional_param('show', '', PARAM_ALPHAEXT);
-
-// Print headings.
 
 $strmanage = get_string('info');
 $strversion = get_string('version');
@@ -50,7 +47,7 @@ $strdisable = get_string('disable', 'local_datacleaner');
 $strsettings = get_string('settings');
 $strname = get_string('name');
 
-// If data submitted, then process and store.
+// Enable or disable one cleaner from the links in the table below, which carry the sesskey.
 
 if ((!empty($hide) || !empty($show)) && confirm_sesskey()) {
     $plugins = core_plugin_manager::instance()->get_plugins_of_type('cleaner');
@@ -66,8 +63,6 @@ if ((!empty($hide) || !empty($show)) && confirm_sesskey()) {
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading($strmanage);
-
-// Main display starts here.
 
 $plugins = \local_datacleaner\plugininfo\cleaner::get_plugins_by_sortorder();
 
@@ -96,6 +91,7 @@ $colcount = count($table->head);
 $currentstage = null;
 
 foreach ($plugins as $plugin) {
+    // A sortorder of 200 or more puts a cleaner in the post-wash stage; keep in step with clean::run_wash().
     $stage = $plugin->sortorder >= 200 ? 'postwash' : 'prewash';
 
     if ($stage !== $currentstage) {

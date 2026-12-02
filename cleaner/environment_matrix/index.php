@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings for Environment matrix.
+ * Admin page to edit the environment matrix: the value of chosen settings for each environment.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -27,7 +27,7 @@ require_once($CFG->libdir . '/adminlib.php');
 
 admin_externalpage_setup('cleaner_environment_matrix');
 
-// Workaround see issue #95.
+// Disable the legacy browser XSS auditor for this page.
 header('X-XSS-Protection:0');
 
 $PAGE->requires->js_call_amd('cleaner_environment_matrix/matrix', 'init');
@@ -91,7 +91,7 @@ if (!empty($search)) {
 }
 $matrix = new \cleaner_environment_matrix\form\matrix($post, $customdata);
 
-// We have created the form with the correct fields and data, but we don't want to display this one.
+// This instance only handles the submission; the page displays a form rebuilt below from the saved data.
 if ($matrix->is_cancelled()) {
     redirect($post);
 } else if ($data = $matrix->get_data()) {
@@ -127,7 +127,7 @@ if ($matrix->is_cancelled()) {
                         'value' => $value,
                     ];
 
-                    // Sometimes the element is listed in the search items, lets update the textarea data for this.
+                    // A row added from the search results records whether the setting uses a textarea.
                     if (array_key_exists($plugin, $searchitems)) {
                         if (array_key_exists($name, $searchitems[$plugin])) {
                             $entry['textarea'] = $searchitems[$plugin][$name]->textarea;
@@ -172,7 +172,7 @@ if ($matrix->is_cancelled()) {
     redirect($redirecturl);
 }
 
-// After data has been posted, we obtain the list of new values and variables.
+// Reached only without a valid submission (a save or cancel redirects): build the form to display.
 $configitems = \cleaner_environment_matrix\local\matrix::get_matrix_data();
 $environments = \cleaner_environment_matrix\local\matrix::get_environments();
 $searchitems = [];

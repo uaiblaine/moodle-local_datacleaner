@@ -21,20 +21,26 @@ use core\base;
 /**
  * Base class for data cleaning plugins.
  *
+ * A cleaner subplugin extends it as cleaner_<name>\clean and overrides execute(); one that reports
+ * progress through new_task() and next_step() must also declare a TASK constant, its progress label.
+ *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 abstract class clean {
     /**
-     * Tasks.
+     * Time of the last status line of each running task, keyed by task name.
      *
      * @var array
      */
-    private static $tasks = []; // For storing task start times.
+    private static $tasks = [];
 
     /**
-     * Options.
+     * Runtime options shared by every cleaner, e.g. 'verbose', 'dryrun', 'filter'.
+     *
+     * Static: each constructor merges its options into the same array, so they persist for every
+     * cleaner that runs later in the same process.
      *
      * @var array
      */
@@ -44,30 +50,31 @@ abstract class clean {
     ];
 
     /**
-     * Needs cascade delete.
+     * Whether {@see run_wash()} must add the ON DELETE CASCADE foreign keys of
+     * {@see schema_add_cascade_delete} before this cleaner runs.
      *
      * @var bool
      */
     protected $needscascadedelete = false;
 
     /**
-     * Step.
+     * Steps completed in the current task.
      *
      * @var int
      */
     protected static $step = 0;
 
     /**
-     * Max steps.
+     * Total steps of the current task.
      *
      * @var int
      */
     protected static $maxsteps = 0;
 
     /**
-     * Exec time.
+     * Minus the start time while a task runs, then its duration in seconds once the last step is done.
      *
-     * @var int
+     * @var float
      */
     protected static $exectime = 0;
 
@@ -100,7 +107,7 @@ abstract class clean {
     }
 
     /**
-     * Dump memory usage.
+     * In verbose mode, collect garbage cycles and print the memory use before and after.
      */
     public static function debugmemory() {
         if (isset(self::$options['verbose']) && self::$options['verbose']) {
@@ -112,7 +119,7 @@ abstract class clean {
     }
 
     /**
-     * Possibly output a debugging message.
+     * Print a message with the time and memory use, in verbose mode only.
      *
      * @param string $message
      */
@@ -132,7 +139,7 @@ abstract class clean {
     }
 
     /**
-     * Print the current status of the task.
+     * Print the progress line of the current task (static::TASK), in verbose mode only.
      */
     protected static function update_status() {
 
@@ -144,14 +151,14 @@ abstract class clean {
         $timeleft = null;
 
         if (isset(self::$tasks[$taskname])) {
-            // Print the elapsed and remaining time.
+            // Time since the previous status line of this task.
             $now = time();
 
             $start = self::$tasks[$taskname];
             $elapsed = $now - $start;
             $timeleft = gmdate("H:i:s", intval($elapsed)) . ' elapsed.';
 
-            // Reset the current task starting execution time.
+            // The next status line measures from here.
             self::$tasks[$taskname] = time();
         } else {
             // Save the start time for this task.
@@ -163,7 +170,7 @@ abstract class clean {
         }
 
         if ($itemno == $total) {
-            // No more output for this step; move to a new line.
+            // The task is complete: forget its time and end the progress output.
             unset(self::$tasks[$taskname]);
             if (!isset(self::$options['verbose']) || self::$options['verbose'] == true) {
                 printf("\n");
@@ -201,32 +208,30 @@ abstract class clean {
         }
     }
 
-    // The following routines are shared by the user scramble/delete subplugins.
+    // Helpers for the cleaner subplugins: user and course selection, and running raw SQL.
 
     /**
-     * Build an array of criteria from the module config.
+     * Build the user selection criteria from a cleaner's config.
      *
-     * @param object $config Module configuration object.
-     * @return array $criteria Criteria to pass to the where fragment generator.
+     * @param object $config Cleaner config: minimumage (days since last access), keepsiteadmins (on unless
+     *                       saved as off), keepusernames (comma-separated usernames).
+     * @return array $criteria Criteria for {@see get_user_where_sql()}.
      */
     protected static function get_user_criteria($config) {
         global $CFG;
 
         $criteria = [];
 
-        /* Minimum age? */
         if (isset($config->minimumage)) {
             $interval = $config->minimumage;
             $criteria['timestamp'] = time() - ($interval * 24 * 60 * 60);
         }
 
-        /* Keep site admins? */
         $keepsiteadmins = isset($config->keepsiteadmins) ? $config->keepsiteadmins : true;
         if ($keepsiteadmins) {
             $criteria['ignored_uids'] = explode(',', $CFG->siteadmins);
         }
 
-        /* Keep user names */
         $keepusernames = isset($config->keepusernames) ? trim($config->keepusernames) : "";
         if (!empty($keepusernames)) {
             $criteria['ignored_usernames'] = $keepusernames;
@@ -236,11 +241,13 @@ abstract class clean {
     }
 
     /**
-     * Build a SQL where clause from the criteria provided.
+     * Build the SQL conditions on {user} for the criteria provided.
      *
-     * @param  array $criteria The criteria to apply
+     * @param  array $criteria Keys timestamp (lastaccess before), ignored_uids, ignored_usernames
+     *                         (comma-separated) and deleted; each one is optional.
      *
-     * @return array $sql, $params The SQL & parameters
+     * @return array [$sql, $params]: $sql is a run of ' AND ...' conditions to append to a WHERE
+     *               clause, or '' when no criterion applies.
      */
     public static function get_user_where_sql($criteria = []) {
         global $DB;
@@ -280,7 +287,8 @@ abstract class clean {
     }
 
     /**
-     * Get the number of users that will be returned by get_users below.
+     * Count the users that {@see get_user_chunk()} pages through. Ids 1 and 2 (guest and the
+     * first admin) are never selected.
      *
      * @param  array $config An array of plugin configuration settings to apply.
      *
@@ -296,7 +304,7 @@ abstract class clean {
     }
 
     /**
-     * Returns a paginated chunk of user IDs that match the given configuration criteria.
+     * Return up to 10000 ids, in id order, of the users matching the config criteria.
      *
      * @param object $config Plugin configuration settings.
      * @param int $offset Offset for pagination.
@@ -330,10 +338,11 @@ abstract class clean {
     }
 
     /**
-     * Get the criteria for the list of courses.
+     * Build the course selection criteria from a cleaner's config.
      *
-     * @param object $config Configuration object.
-     * @return array Criteria array.
+     * @param object $config Cleaner config: minimumage (days since the course start date), categories
+     *                       (comma-separated ids), courses (shortnames to keep, one per line).
+     * @return array Criteria for {@see get_courses()}.
      */
     protected static function get_courses_criteria($config) {
         $criteria = [];
@@ -354,10 +363,10 @@ abstract class clean {
     }
 
     /**
-     * Get an array of course objects meeting the criteria provided
+     * Get the ids of the courses meeting the criteria provided; the site course is never included.
      *
-     * @param  array $criteria An array of criteria to apply.
-     * @return array $result   The array of matching course objects.
+     * @param  array $criteria Criteria from {@see get_courses_criteria()}.
+     * @return array $result   Matching course ids, keyed by id.
      */
     protected static function get_courses($criteria = []) {
         global $DB;
@@ -381,7 +390,7 @@ abstract class clean {
             $params = array_merge($params, $sqlparams);
         }
 
-        // These courses are exclusionary. Do not delete them.
+        // The courses criterion is a keep list: its shortnames are excluded.
         if (isset($criteria['courses'])) {
             [$sql, $sqlparams] = $DB->get_in_or_equal(explode("\n", $criteria['courses']), SQL_PARAMS_NAMED, 'course_', false);
             $extrasql .= ' AND shortname ' . $sql;
@@ -392,7 +401,10 @@ abstract class clean {
     }
 
     /**
-     * Execute SQL in single transaction
+     * Run semicolon-separated SQL statements in one transaction; nothing runs in a dry run.
+     *
+     * Each single-quoted literal is turned into a bound parameter, so a literal that contains a
+     * semicolon or an escaped quote ('') is not supported.
      *
      * @param  string $sql
      */
@@ -432,7 +444,7 @@ abstract class clean {
     }
 
     /**
-     * Log some context of where and why this was run.
+     * Log where, when and by whom this wash runs, and store it in the lastwash setting of local_datacleaner.
      */
     public static function debug_info() {
         global $CFG, $USER;
@@ -455,12 +467,12 @@ abstract class clean {
 
         self::log($context);
 
-        // Also set this in the DB.
         set_config('lastwash', $context, 'local_datacleaner');
     }
 
     /**
-     * Log details in a variety of places
+     * Log a message as developer debugging, to $CFG->dataroot/datacleaner/clean.log with a timestamp
+     * on every line, and to the config changes log (first 100 characters).
      *
      * @param string $string
      */
@@ -475,22 +487,25 @@ abstract class clean {
         // Prefix every non-empty line with the timestamp.
         $stamped = preg_replace('/^(?=.)/m', $when . ' ', $string);
 
-        // Stash a copy into sitedir log file.
         if (!file_exists("{$CFG->dataroot}/datacleaner")) {
             mkdir("{$CFG->dataroot}/datacleaner");
         }
 
         file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", $stamped, FILE_APPEND);
 
-        // Copy into the db so we can see it in the refreshed env as well.
+        // The config changes report shows it on the washed site itself.
         add_to_config_log($when, '', substr($string, 0, 100), 'local_datacleaner');
     }
 
     /**
-     * Run a data wash for the given plugins.
+     * Run a data wash for the given plugins, in the order given.
+     *
+     * Cleaners with a sortorder below 200 form the pre-wash, the others the post-wash. The cascade
+     * delete foreign keys are added once, before the first cleaner that needs them.
      *
      * @param array $plugins The plugins to run.
-     * @param mixed $options The options to pass to the plugins.
+     * @param mixed $options The options to pass to the plugins; this method also reads 'filter' (run only
+     *                       the cleaner of that name), 'run-pre-wash' and 'run-post-wash'.
      * @return void
      */
     public static function run_wash(array $plugins, mixed $options) {
@@ -529,7 +544,7 @@ abstract class clean {
             if (is_null($cascade) && $class->needs_cascade_delete()) {
                 $cascade = new \local_datacleaner\schema_add_cascade_delete($options);
 
-                // Shutdown handler does the undo().
+                // A shutdown function drops them again, see schema_add_cascade_delete::revert().
                 $cascade->execute('user');
                 $cascade->execute('course');
             }
@@ -537,7 +552,7 @@ abstract class clean {
             $class->execute();
         }
 
-        // If we are running the post-wash, enabled the scheduled task to run following its scheduled time.
+        // After a post-wash, enable the postwash scheduled task so it repeats at its scheduled time.
         if (!empty($options['run-post-wash']) && get_config('local_datacleaner', 'enable_postwash')) {
             $scheduledtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
             $scheduledtask->enable();

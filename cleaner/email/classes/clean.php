@@ -19,14 +19,16 @@ namespace cleaner_email;
 use stdClass;
 
 /**
- * Data cleaner class for email.
+ * Keeps the washed site from mailing real people.
+ *
+ * Copies the cleaner's noemailever and divert settings into core and appends a suffix to user email addresses.
  *
  * @package    cleaner_email
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class clean extends \local_datacleaner\clean {
-    /** The task name */
+    /** @var string Name printed in the wash output for this cleaner. */
     const TASK = 'Email cleaner';
 
     /**
@@ -50,7 +52,8 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Replace the defined $CFG settings.
+     * Copy the cleaner's noemailever, divertallemailsto and divertallemailsexcept values into the core
+     * settings of the same name.
      *
      * @param stdClass $config
      * @param bool $verbose
@@ -78,13 +81,15 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Append a suffix to all {user} email addresses.
+     * Append the configured suffix to user email addresses that do not already contain it.
+     *
+     * Addresses matching the emailsuffixignore regular expression (written without delimiters) keep their value.
      *
      * @param stdClass $config
      * @param bool $verbose
      * @param bool $dryrun
      *
-     * @return bool
+     * @return bool False when no suffix is configured, true otherwise (also in dry-run mode).
      */
     public static function execute_appendsuffix($config, $verbose, $dryrun) {
         global $DB;

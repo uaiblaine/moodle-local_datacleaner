@@ -32,21 +32,21 @@ class clean extends \local_datacleaner\clean {
     const TASK = 'Replacing URLs';
 
     /**
-     * Config.
+     * This cleaner's settings, with origsiteurl and newsiteurl defaults filled in by set_newsiteurl().
      *
      * @var mixed
      */
     protected static $config;
 
     /**
-     * Tables.
+     * Names of the tables to scan, without prefix: every table not in $skiptables.
      *
      * @var array
      */
     protected static $tables = [];
 
     /**
-     * Skiptables.
+     * Table names from the 'skiptables' setting, see get_skiptables().
      *
      * @var array
      */
@@ -66,10 +66,10 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Set URLs from envbar or config, falling back to sensible defaults.
+     * Fill in origsiteurl and newsiteurl when their settings are empty.
      *
-     * If local_envbar is installed, the production URL is read from its config
-     * and the new site URL is the current wwwroot — no manual configuration needed.
+     * An empty newsiteurl becomes $CFG->wwwroot. An empty origsiteurl becomes local_envbar's
+     * production wwwroot when that plugin is installed, and otherwise stays empty.
      */
     private static function set_newsiteurl() {
         global $CFG;
@@ -116,6 +116,9 @@ class clean extends \local_datacleaner\clean {
     /**
      * Returns a list of tables to skip.
      *
+     * With 'cleanconfig' on, every table whose name contains 'config' is dropped from the
+     * 'skiptables' setting, so those tables get scanned.
+     *
      * @param object $config Config object.
      * @return array
      */
@@ -137,15 +140,16 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Replaces URLs.
-     * It's pretty much a copy of core db_replace() function from lib/adminlib.php
+     * Replaces origsiteurl with newsiteurl in the selected columns of every table in $tables.
+     *
+     * Adapted from core {@see db_replace()}, but the tables and columns come from this cleaner's
+     * settings instead of {@see db_should_replace()}.
      */
     private static function db_replace() {
         global $DB;
 
         $verbose = (bool)self::$options['verbose'];
-        // Turn off time limits.
-        // Check for MOODLE_26 and below.
+        // Turn off time limits; core_php_time_limit does not exist before Moodle 2.7.
         if (class_exists('core_php_time_limit')) {
             \core_php_time_limit::raise();
         }
@@ -157,7 +161,7 @@ class clean extends \local_datacleaner\clean {
                 $wysiwyg = [];
 
                 foreach ($columns as $column) {
-                    // Clean all columns in tables with the name 'config'.
+                    // Clean all columns in tables whose name contains 'config'.
                     if (self::$config->cleanconfig) {
                         if (strpos($table, 'config') !== false) {
                             $replacing[$table][$column->name] = $column;
@@ -208,7 +212,8 @@ class clean extends \local_datacleaner\clean {
                 if ($column->type !== 'text' && $column->type !== 'varchar' && $column->type !== 'longtext') {
                     continue;
                 }
-                // Skip varchar columns too short to contain either URL.
+                // Skip varchar columns shorter than the longer URL: they cannot hold the original,
+                // or the replacement would not fit.
                 if ($column->type === 'varchar' && $column->max_length < $minlen) {
                     continue;
                 }
@@ -235,8 +240,8 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Replaces URLs using block_XXXX_global_db_replace function.
-     * It's pretty much a copy of core db_replace() function from lib/adminlib.php
+     * Runs every block's block_<name>_global_db_replace() callback, as core {@see db_replace()} does,
+     * then purges all caches.
      */
     private static function blocks_replace() {
         global $CFG;

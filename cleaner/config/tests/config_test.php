@@ -26,14 +26,14 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(clean::class)]
 final class config_test extends advanced_testcase {
-    /** @var Column names */
+    /** @var string[] Names of the core settings the cleaner is configured to delete. */
     private $names;
 
-    /** @var Column values */
+    /** @var string[] Values of the core settings the cleaner is configured to delete. */
     private $values;
 
     /**
-     * Insert some config make sure they are gone
+     * Configure the cleaner with three names and two values, and create a core setting matching each.
      */
     protected function setUp(): void {
         parent::setUp();
@@ -69,7 +69,7 @@ final class config_test extends advanced_testcase {
     }
 
     /**
-     * Test the wheresql function
+     * Test get_where(): one LIKE condition per configured name and value, names first.
      */
     public function test_cleaner_config_getwhere(): void {
 
@@ -92,7 +92,7 @@ final class config_test extends advanced_testcase {
     }
 
     /**
-     * Test the execute function
+     * Test that execute() deletes the core settings matching the configured names and values.
      */
     public function test_cleaner_config_execute(): void {
         global $DB;

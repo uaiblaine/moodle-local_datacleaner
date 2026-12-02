@@ -29,5 +29,5 @@ $plugin->release   = 2016122300;
 $plugin->maturity  = MATURITY_STABLE;
 $plugin->requires  = 2013111800; // Moodle 2.6 release and upwards.
 $plugin->component = 'cleaner_orphaned_sitedata';
-// Run this before cleaner_sitedata sub-plugin.
+// Runs after cleaner_sitedata (sortorder 4), so it can remove the file contents that cleaner leaves unreferenced.
 $plugin->sortorder = 180;

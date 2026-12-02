@@ -17,7 +17,10 @@
 namespace local_datacleaner;
 
 /**
- * The text setting where input is encoded before save.
+ * Text setting for the production site URL, stored base64-encoded in the core config original_wwwroot.
+ *
+ * Encoded so that a search and replace of the site URL in the database (e.g. the replace_urls cleaner)
+ * cannot rewrite it. Read it through {@see lib::get_original_wwwroot()}.
  *
  * @package   local_datacleaner
  * @copyright 2025 Dustin Huynh <dustinhuynh@catalyst-au.net>
@@ -27,7 +30,7 @@ class admin_setting_configencodedtext extends \admin_setting_configtext {
     /**
      * Return the setting
      *
-     * @return mixed returns config if successful else null
+     * @return mixed The decoded URL from $CFG->original_wwwroot.
      */
     public function get_setting() {
         global $CFG;
@@ -35,7 +38,8 @@ class admin_setting_configencodedtext extends \admin_setting_configtext {
     }
 
     /**
-     * Write the setting
+     * Write the setting, base64-encoded, to the core config original_wwwroot rather than to this
+     * setting's own plugin config.
      *
      * @param mixed $data The submitted value.
      * @return string Empty string on success, error message otherwise.
@@ -54,7 +58,7 @@ class admin_setting_configencodedtext extends \admin_setting_configtext {
     }
 
     /**
-     * Return an XHTML string for the setting
+     * Return an XHTML string for the setting, with a button that fills in the current $CFG->wwwroot.
      *
      * @param mixed $data The current value.
      * @param string $query Search query.

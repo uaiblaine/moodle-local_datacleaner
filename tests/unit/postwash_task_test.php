@@ -47,17 +47,17 @@ final class postwash_task_test extends advanced_testcase {
         set_config('original_wwwroot', base64_encode('https://prod.example.com'));
         $CFG->config_php_settings['local_datacleaner_allowexecution'] = true;
 
-        // Disable the postwash task and execute the task.
+        // Turn the enable_postwash setting off, then run the task.
         set_config('enable_postwash', 0, 'local_datacleaner');
 
         ob_start();
         $task->execute();
         ob_end_clean();
 
-        // Assert that debug output was generated.
+        // The wash logs through debugging(DEBUG_DEVELOPER).
         $this->assertDebuggingCalled();
 
-        // Check that the postwash scheduled task is still disabled.
+        // The task is installed disabled (db/tasks.php) and must stay disabled.
         $freshtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
         $this->assertEquals(1, $freshtask->get_disabled());
     }
@@ -75,17 +75,17 @@ final class postwash_task_test extends advanced_testcase {
         set_config('original_wwwroot', base64_encode('https://prod.example.com'));
         $CFG->config_php_settings['local_datacleaner_allowexecution'] = true;
 
-        // Enable the postwash task and execute the task.
+        // Turn the enable_postwash setting on, then run the task.
         set_config('enable_postwash', 1, 'local_datacleaner');
 
         ob_start();
         $task->execute();
         ob_end_clean();
 
-        // Assert that debug output was generated.
+        // The wash logs through debugging(DEBUG_DEVELOPER).
         $this->assertDebuggingCalled();
 
-        // Check that the postwash scheduled task is still enabled.
+        // The task is installed disabled (db/tasks.php); a post-wash run with the setting on enables it.
         $freshtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
         $this->assertEquals(0, $freshtask->get_disabled());
     }

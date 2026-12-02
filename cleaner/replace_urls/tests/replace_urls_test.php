@@ -26,17 +26,17 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(clean::class)]
 final class replace_urls_test extends advanced_testcase {
-    /** @var Course values */
+    /** @var \stdClass Course whose fullname is the original site URL. */
     private $course;
 
     /**
-     * Insert some config make sure they are gone
+     * Sets the original site URL and creates a course whose fullname holds it.
      */
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest(true);
 
-        // Set config for original and new site.
+        // Original URL and the cleaner switches; each test sets newsiteurl itself.
         set_config('origsiteurl', 'local.origin', 'cleaner_replace_urls');
         set_config('enabled', 1, 'cleaner_replace_urls');
         set_config('cleantext', 1, 'cleaner_replace_urls');
@@ -57,7 +57,7 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Regression test for old functions
+     * Tests that a text column holding the original URL gets the configured newsiteurl.
      * @group test_replace_url
      */
     public function test_replace_url(): void {
@@ -65,7 +65,6 @@ final class replace_urls_test extends advanced_testcase {
 
         $this->resetAfterTest(true);
 
-        // Set the newsiteurl config.
         set_config('newsiteurl', 'new.origin', 'cleaner_replace_urls');
 
         $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
@@ -77,12 +76,7 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Test that wysiwyg fields (columns paired with a *format column) are replaced.
-     *
-     * Regression test for https://github.com/catalyst/moodle-local_datacleaner/issues/201
-     * The bug was an inner foreach reusing the outer $column variable, causing the
-     * wysiwyg scan to only run once (on the last outer iteration) and silently corrupt
-     * earlier columns — so content-type fields were never cleaned.
+     * Test that wysiwyg fields (columns paired with a *format column) are replaced with only 'cleanwysiwyg' on.
      *
      * @group test_replace_wysiwyg
      */
@@ -117,7 +111,7 @@ final class replace_urls_test extends advanced_testcase {
     }
 
     /**
-     * Test the replace without newsite
+     * Test that an empty newsiteurl falls back to $CFG->wwwroot.
      * @group without
      */
     public function test_replace_url_with_wwwroot(): void {
@@ -125,7 +119,6 @@ final class replace_urls_test extends advanced_testcase {
 
         $this->resetAfterTest(true);
 
-        // Set the newsiteurl to null.
         set_config('newsiteurl', '', 'cleaner_replace_urls');
 
         $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);

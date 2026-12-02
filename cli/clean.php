@@ -31,7 +31,6 @@ require_once(dirname(__FILE__) . '/../lib.php');
 
 use local_datacleaner\clean;
 
-// Now get cli options.
 [$options, $unrecognized] = cli_get_params(
     [
         'help' => false,

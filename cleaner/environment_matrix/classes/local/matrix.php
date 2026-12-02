@@ -137,7 +137,7 @@ class matrix {
      * Returns true if the value of this setting must not be displayed.
      *
      * Only production values are redacted, as non-production values are not real.
-     * On production, secrets and values forced in config.php are redacted.
+     * On production, secrets, settings whose name looks like a secret and values forced in config.php are redacted.
      *
      * @param string $configname
      * @param string $plugin
@@ -229,13 +229,16 @@ class matrix {
     }
 
     /**
-     * Search the database for the item specified.
+     * Find the settings matching a search term, for adding them to the matrix.
      *
-     * This uses the admin search feature to obtain the list of configurable items.
+     * Searches the admin tree first (name, label, description, value or default), then the config_plugins
+     * rows other than 'version' by plugin, name or value. On production, a redacted setting matched only
+     * by its value is left out.
      *
      * @param string $search
-     * @param array $configitems
-     * @return array
+     * @param array $configitems Settings already in the matrix, as returned by get_matrix_data(); their
+     *        results get display = false.
+     * @return array Records with plugin, name, value, textarea and display, keyed by plugin then name.
      */
     public static function search($search, $configitems = []) {
         global $DB;
@@ -283,11 +286,9 @@ class matrix {
                     $record->textarea = true;
                 }
 
-                // Have we passed an array of config items, does the plugin type exist in that array?
+                // A setting already in the matrix is listed under the saved items, not the search results.
                 if (array_key_exists($record->plugin, $configitems)) {
-                    // Does the config name exist in the type array?
                     if (array_key_exists($record->name, $configitems[$record->plugin])) {
-                        // Setting a flag to indicate that we should not show this in the list of found items.
                         $record->display = false;
                     }
                 }
@@ -346,8 +347,10 @@ class matrix {
     }
 
     /**
-     * Obtains the visible list of environments from envbar.
-     * @return array
+     * Get the environments configured in local_envbar, after refreshing cleaner_environment_matrix from them.
+     *
+     * Requires local_envbar. On the production site, the Production pseudo-environment (id -1) comes first.
+     * @return array Environment records keyed by id.
      */
     public static function get_environments() {
         global $CFG;
@@ -377,9 +380,9 @@ class matrix {
     }
 
     /**
-     * Populates the list of available environments.
+     * Insert or update a cleaner_environment_matrix row for each local_envbar environment, matched on its URL.
      *
-     * @return bool
+     * @return bool False when local_envbar is not installed.
      */
     public static function populate_envbar_environments() {
         global $DB;
@@ -413,9 +416,9 @@ class matrix {
     /**
      * Returns a filtered list of environments that has been configured in Environment bar.
      *
-     * When when environments have been deleted in the Environment bar config, do not display them here.
+     * Environments deleted from the Environment bar config are left out, although their rows remain.
      *
-     * @return array|bool
+     * @return array|bool Records keyed by id, or false when local_envbar is not installed.
      */
     public static function filter_envbar_environments() {
         global $DB;
@@ -438,17 +441,17 @@ class matrix {
             }
         }
 
-        // Build the display array from $records.
         return $display;
     }
 
     /**
      * Obtains the saved matrix values for all or a specified environment.
      *
-     * Values for secret or forced settings are redacted in the production column.
+     * On the production site each setting also gets a Production entry (envid '-1') holding the live value,
+     * redacted for secret or forced settings.
      *
      * @param stdClass|null $environment
-     * @return array
+     * @return array Records keyed by plugin, then setting name, then environment id.
      */
     public static function get_matrix_data($environment = null) {
         global $DB;
@@ -506,9 +509,9 @@ class matrix {
     }
 
     /**
-     * During the cleaning process we will purge other configured environments.
+     * Delete the saved values of every environment except the given one.
      *
-     * @param integer $environment
+     * @param integer $environment Id of the environment to keep.
      */
     public static function purge_data_except_environment($environment) {
         global $DB;

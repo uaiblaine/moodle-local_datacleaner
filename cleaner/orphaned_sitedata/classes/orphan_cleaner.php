@@ -20,7 +20,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Deletes content files in the file pool that no {files} record references.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -28,21 +28,21 @@ use RecursiveIteratorIterator;
  */
 class orphan_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be deleted.
      *
      * @var mixed
      */
     private $dryrun;
 
     /**
-     * Delete count.
+     * Orphaned files found so far, for the progress output.
      *
      * @var int
      */
     private $deletecount = 0;
 
     /**
-     * Delete bytes.
+     * Total size in bytes of the orphaned files found so far.
      *
      * @var int
      */
@@ -51,7 +51,7 @@ class orphan_cleaner {
     /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be deleted.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;
@@ -72,7 +72,7 @@ class orphan_cleaner {
     }
 
     /**
-     * Delete orphaned files.
+     * Delete orphaned files from $CFG->dataroot/filedir and from the automated backup destination, when one is set.
      */
     private function delete_orphaned_files() {
         global $CFG;
@@ -94,6 +94,8 @@ class orphan_cleaner {
 
     /**
      * Delete orphaned files from the given directory.
+     *
+     * Only its subdirectories named 00 to ff, the file pool's first-byte level, are scanned.
      *
      * @param string $directory The directory to scan for orphaned files.
      */
@@ -155,7 +157,7 @@ class orphan_cleaner {
      * Get the list of database files starting with the given first byte.
      *
      * @param string $firstbyte The first byte of the content hash, in hexadecimal (e.g. '0a').
-     * @return array An associative array of content hashes (without the first byte) that exist.
+     * @return array Records keyed by full content hash, the name of the file in the pool.
      */
     private function get_database_files_starting_with($firstbyte) {
         global $DB;

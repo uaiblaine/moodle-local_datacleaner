@@ -49,7 +49,7 @@ $settings->add(
 require_once($CFG->dirroot . '/local/datacleaner/lib.php');
 require_once($CFG->dirroot . '/course/externallib.php');
 
-// Categories of courses to delete completon.
+// Categories of courses to delete completion.
 // If $CFG->slasharguments is not set at all, this will trigger a warning in PHP unit testing
 // when admin/tool/phpunit/cli/init.php is invoked.
 if (!isset($CFG->slasharguments)) {

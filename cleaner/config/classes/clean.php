@@ -17,7 +17,7 @@
 namespace cleaner_config;
 
 /**
- * Data cleaner class for config.
+ * Data cleaner class for config: deletes core and plugin settings whose name or value matches a pattern.
  *
  * @package    cleaner_config
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -25,17 +25,21 @@ namespace cleaner_config;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the progress output of the wash.
      */
     const TASK = 'Removing config settings';
 
     /**
      * Define the config names and values to be cleaned.
+     *
+     * One raw LIKE pattern per non-empty line of the names and vals settings (% is a wildcard), so case
+     * sensitivity follows the database.
+     *
+     * @return array [$where, $params]: the patterns joined with OR, '' when both settings are empty.
      */
     public static function get_where() {
 
-        // Get the settings, handling the case where new ones (dev)
-        // haven't been set yet.
+        // The settings may not be saved yet.
         $config = get_config('cleaner_config');
 
         $where = '';

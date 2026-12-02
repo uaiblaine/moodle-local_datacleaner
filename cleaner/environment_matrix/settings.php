@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings for Environment matrix.
+ * Registers the environment matrix admin page.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -24,9 +24,10 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+// No settings page: the matrix has its own admin page, added below.
 $settings = null;
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 

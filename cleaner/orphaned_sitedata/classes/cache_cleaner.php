@@ -19,7 +19,7 @@ namespace cleaner_orphaned_sitedata;
 use cache_helper;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Purges every MUC store and the other Moodle caches.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -27,7 +27,7 @@ use cache_helper;
  */
 class cache_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be purged.
      *
      * @var mixed
      */
@@ -36,7 +36,7 @@ class cache_cleaner {
     /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be purged.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;

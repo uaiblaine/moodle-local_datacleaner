@@ -15,11 +15,18 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Install script for databases.
+ * Post-install steps.
  *
  * @package   local_datacleaner
  * @copyright 2025 Dustin Huynh <dustinhuynh@catalyst-au.net>
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+/**
+ * Records this site's wwwroot as the production URL ($CFG->original_wwwroot).
+ *
+ * The CLI and the postwash task refuse to wash a site whose wwwroot matches it. The value is base64-encoded
+ * so that a database-wide search and replace of the URL on a copy of the site leaves it intact.
  */
 function xmldb_local_datacleaner_install() {
     global $CFG;

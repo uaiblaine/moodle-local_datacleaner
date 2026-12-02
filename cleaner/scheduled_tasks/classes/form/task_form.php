@@ -72,10 +72,9 @@ class task_form extends moodleform {
             $addcomponent[] = $component;
             $name = $task->get_name();
 
-            // Create the next element.
             $status = ($task->get_disabled() == 0) ? "enabled" : "disabled";
 
-            // Key by which returned data is group on in the associative array, must be unique for each task.
+            // The task class without the leading backslash that task_scheduled.classname has; index.php adds it back.
             $cbkey = "$class";
             $rendertasks[] = &$mform->createElement(
                 'advcheckbox',
@@ -85,7 +84,7 @@ class task_form extends moodleform {
                 ['group' => 1]
             );
 
-            // We have our current saved settings as the default value.
+            // Tick the tasks already stored in cleaner_scheduled_tasks.
             $default = 0;
 
             foreach ($cleanertasks as $cleanertask) {
@@ -98,7 +97,7 @@ class task_form extends moodleform {
             $nexttaskcomponent = (isset($tasks[$key + 1])) ? $tasks[$key + 1]->get_component() : null;
 
             if (isset($addcomponent[0]) && $component != $nexttaskcomponent) {
-                // If different component to the next, then we add group.
+                // The task manager returns tasks sorted by component, so close the group before the next component's tasks.
                 $mform->addGroup($rendertasks, $class, $component, '<br>', false);
                 $rendertasks = [];
             }

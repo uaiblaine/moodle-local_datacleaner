@@ -27,7 +27,7 @@ global $CFG;
 require_once($CFG->libdir . '/adminlib.php');
 
 /**
- * orphaned_sitedata testcase.
+ * Base class for the orphaned_sitedata cleaner tests.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Daniel Thee Roperto <daniel.roperto@catalyst-au.net>
@@ -35,7 +35,7 @@ require_once($CFG->libdir . '/adminlib.php');
  */
 class orphaned_sitedata_testcase extends advanced_testcase {
     /**
-     * Executes test.
+     * Runs a cleaner and captures what it prints.
      *
      * @param object $cleaner Cleaner instance.
      * @return string Output from execution.
@@ -50,6 +50,9 @@ class orphaned_sitedata_testcase extends advanced_testcase {
 
     /**
      * Creates a file with the given component, filepath and filename.
+     *
+     * The file goes in the site course's context, filearea 'unittest', because backup_cleaner only
+     * selects files in course contexts.
      *
      * @param string $component The component name.
      * @param string $filepath The folder path (e.g., '/').
@@ -83,7 +86,7 @@ class orphaned_sitedata_testcase extends advanced_testcase {
             $contenthash = $file->get_contenthash(); // Bypass trash recovery.
             return $filesystem->is_file_readable_locally_by_hash($contenthash);
         } else {
-            // Let's be a little naughty and hack access the protected method in stored_file.
+            // Moodle before 3.3 has no file_system class: the content path is only reachable through a protected method.
             $reflection = new ReflectionMethod(stored_file::class, 'get_pathname_by_contenthash');
             $reflection->setAccessible(true);
             $path = $reflection->invoke($file);

@@ -22,6 +22,10 @@ use local_datacleaner\plugininfo\cleaner;
 /**
  * Class for the postwash scheduled task.
  *
+ * Runs the post-wash cleaners (sortorder 200 and above) again on a washed site. Disabled by default; a
+ * post-wash run from the CLI enables it when the enable_postwash setting is on, and it disables itself
+ * after a run once that setting is off.
+ *
  * @package    local_datacleaner
  * @copyright  2026 Abhinav Gandham <abhinavgandham@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later

@@ -77,6 +77,8 @@ class clean extends \local_datacleaner\clean {
 
     /**
      * Get the list of user IDs to update, based on the criteria defined in the settings.
+     *
+     * @return string Comma-separated user ids; '' when no user matches.
      */
     private static function create_user_id_list_to_update() {
         global $DB;
@@ -96,7 +98,7 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Replace all usernames.
+     * Rename every cleaned user to USERNAME_PREFIX followed by the user id.
      */
     private static function replace_usernames() {
         global $DB;
@@ -107,8 +109,8 @@ class clean extends \local_datacleaner\clean {
         $prefix = self::USERNAME_PREFIX;
         $transaction = $DB->start_delegated_transaction();
 
-        // Move the users to unpredictable interim usernames first, so that an account
-        // already holding one of the target usernames cannot block the rename below.
+        // Move the users to unpredictable interim usernames first, so that a cleaned account
+        // already holding another one's target username cannot block the rename below.
         $interimname = $DB->sql_concat('?', 'id');
         $DB->execute("UPDATE {user} SET username = $interimname WHERE $where", ['datacleaner_' . random_string(20) . '_']);
 
@@ -122,7 +124,7 @@ SQL;
     }
 
     /**
-     * Scramble all other fields.
+     * Scramble the name, institution and address fields of the cleaned users.
      */
     private static function scramble_fields() {
         $fieldset = [
@@ -137,6 +139,7 @@ SQL;
             $scrambler = new table_scrambler('user', $fields);
             $scrambler->set_change_only_ids(self::$idstoupdate);
             if ($title == 'main names') {
+                // Skip every name a retained user holds, so it never lands on a cleaned account.
                 $scrambler->set_restrict_values_to_changed_ids();
             }
             $scrambler->execute();

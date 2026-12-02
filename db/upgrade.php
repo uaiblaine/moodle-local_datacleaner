@@ -32,7 +32,7 @@ function xmldb_local_datacleaner_upgrade($oldversion = 0): bool {
     global $DB, $CFG;
     $dbman = $DB->get_manager();
     if ($oldversion < 2022020301) {
-        // Clean up table.
+        // Drop the table of the removed MUC cleaner (cleaner_muc).
         $table = new xmldb_table('cleaner_muc_configs');
         if ($dbman->table_exists($table)) {
             $dbman->drop_table($table);

@@ -17,7 +17,10 @@
 namespace cleaner_grades;
 
 /**
- * Data cleaner class for grades.
+ * Deletes or scrambles grades and their history.
+ *
+ * With deleteall off, raw and final grades become ABS(row id % rawgrademax), or 0 when rawgrademax is 0,
+ * and the feedback and information text is cleared.
  *
  * @package    cleaner_grades
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -25,7 +28,7 @@ namespace cleaner_grades;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the wash output for this cleaner.
      *
      * @var string
      */
@@ -37,7 +40,6 @@ class clean extends \local_datacleaner\clean {
     public static function execute() {
         global $DB;
 
-        // Get the settings, handling the case where new ones (dev) haven't been set yet.
         $config = get_config('cleaner_grades');
 
         if ($config->deleteall) {
@@ -45,8 +47,8 @@ class clean extends \local_datacleaner\clean {
                 echo "Would truncate the grade_grades and grade_grades_history tables.\n";
             } else {
                 self::new_task(2);
-                // TRUNCATE does not work with foreign keys. So we insert empty arrays to ensure that DELETE
-                // is used instead.
+                // An empty conditions array makes delete_records() use DELETE: with null it issues TRUNCATE,
+                // which fails on a table that foreign keys reference.
                 $DB->delete_records('grade_grades', []);
                 self::next_step();
                 $DB->delete_records('grade_grades_history', []);

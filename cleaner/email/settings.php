@@ -24,7 +24,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-if (!$hassiteconfig) { // Needs this condition or there is error on login page.
+if (!$hassiteconfig) {
     return;
 }
 
@@ -55,9 +55,7 @@ $settings->add(
     )
 );
 
-// This is a suffix added to the end of email address.
-// It can include dots, and may need to support UTF-8 characters.
-// Therefore it's parameter type is PARAM_RAW.
+// The type stays PARAM_RAW because the suffix may contain dots and UTF-8 characters.
 $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffix',
@@ -67,9 +65,8 @@ $settings->add(
     )
 );
 
-// This is a regualr expression that defines email addresses to NOT add the above suffix to.
-// It may also need to support UTF-8 characters.
-// Therefore it's parameter type is PARAM_RAW.
+// A regular expression for the addresses that keep their value. The type stays PARAM_RAW so its
+// syntax and UTF-8 characters are kept.
 $settings->add(
     new admin_setting_configtext(
         'cleaner_email/emailsuffixignore',

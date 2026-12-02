@@ -20,7 +20,11 @@ use invalid_parameter_exception;
 use xmldb_table;
 
 /**
- * Class table_scrambler
+ * Scrambles fields of a table with values taken from the same field in the table's rows.
+ *
+ * Each field gets a temporary pool of the table's own distinct values and a prime of its own; the row
+ * with id N takes pool entry (N % prime) + 1. Different primes per field mean that the values a row ends
+ * up with no longer belong together, while every value still looks real.
  *
  * @package     local_datacleaner
  * @copyright   2016 Daniel Thee Roperto <daniel.roperto@catalyst-au.net>
@@ -50,13 +54,14 @@ class table_scrambler {
     }
 
     /**
-     * Gets the prime factors that will generate a number equals to or higher than the given product.
+     * Gets $count consecutive primes, the first one the smallest prime at or above floor(sqrt($product)).
      *
-     * It will not generate the smallest possible set of prime numbers but we aim the get some low numbers.
+     * Fewer than $count come back when the list of {@see get_primes()} runs out.
      *
      * @param int $count   Number of factors to return
      * @param int $product Product goal
      * @return int[] Factors.
+     * @throws invalid_parameter_exception When floor(sqrt($product)) is above 997, the largest known prime.
      */
     public static function get_prime_factors($count, $product) {
         $primes = self::get_primes();
@@ -74,7 +79,7 @@ class table_scrambler {
     }
 
     /**
-     * Table taken from http://www.factmonster.com/math/numbers/prime.html
+     * The primes below 1000, the only ones {@see get_prime_after()} can return.
      *
      * @return int[]
      */
@@ -103,22 +108,28 @@ class table_scrambler {
         $this->fieldstoscramble = $fieldstoscramble;
     }
 
-    /** @var string */
+    /**
+     * Comma-separated ids of the only rows to change, or null for every row.
+     *
+     * Inlined into the SQL, so it must hold integers only.
+     *
+     * @var string|null
+     */
     protected $changeonlyids;
 
     /** @var string[] */
     private $fieldstoscramble;
 
-    /** @var int[] */
+    /** @var int[] One prime per field, in the order of $fieldstoscramble. */
     private $primefactors;
 
     /** @var string */
     private $tabletoscramble;
 
-    /** @var xmldb_table[] */
+    /** @var xmldb_table[] Value pools, keyed by field index. */
     private $temporarytables = [];
 
-    /** @var bool */
+    /** @var bool Whether the pools leave out values found in rows that are not changed. */
     private $restrictvaluestoids = false;
 
     /**
@@ -184,6 +195,9 @@ class table_scrambler {
     /**
      * If true, the values to be scrambled will be restricted to the changed ids.
      *
+     * The pools then leave out every value found in a row outside the change-only ids, so a value of a
+     * row kept unchanged (e.g. a site admin's name) is never copied into a scrambled row.
+     *
      * @param bool $istrue
      */
     public function set_restrict_values_to_changed_ids(bool $istrue = true) {
@@ -202,11 +216,10 @@ class table_scrambler {
         $field = $this->fieldstoscramble[$index];
         $name = self::TEMPORARY_TABLE_NAME_PREFIX . $field;
 
-        // We could use prime number for this field instead, but it would change the algorithm expected output.
-        // See https://github.com/catalyst/moodle-local_datacleaner/issues/17 for more information.
+        // Every pool is capped at the largest prime, not at this field's own: the smaller cap would change
+        // the scrambled output. See https://github.com/catalyst/moodle-local_datacleaner/issues/17.
         $maxprime = end($this->primefactors);
 
-        // Create table.
         $table = new xmldb_table($name);
         $table->add_field('id', XMLDB_TYPE_INTEGER, 10, true, true, true);
         $table->add_field('value', XMLDB_TYPE_TEXT);
@@ -229,7 +242,8 @@ class table_scrambler {
             }
         }
 
-        // Populate data.
+        // The pool: the first $maxprime distinct values in order of their lowest row id, sorted by value and
+        // numbered from 1 by the id sequence.
         $sql = <<<SQL
 INSERT INTO {{$name}} (value) (
   SELECT unsorted.f
@@ -252,6 +266,9 @@ SQL;
 
     /**
      * Scrambles the data.
+     *
+     * A row whose pool entry (id % prime) + 1 does not exist, because the pool has fewer values than
+     * the prime, gets an empty string.
      */
     private function scramble() {
         global $DB;
@@ -278,7 +295,7 @@ SQL;
     }
 
     /**
-     * Get a list of values to exclude when scrambling.
+     * Get the values of $fieldname in the rows that are not changed; empty when every row changes.
      *
      * @param string $fieldname
      * @return array

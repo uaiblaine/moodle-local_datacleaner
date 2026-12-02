@@ -31,7 +31,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 #[CoversNothing]
 final class settings_test extends \advanced_testcase {
     /**
-     * Render the categories setting of the courses cleaner.
+     * Render the categories setting of the completion cleaner.
      *
      * @return string HTML of the setting
      */

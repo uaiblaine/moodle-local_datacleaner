@@ -17,7 +17,7 @@
 namespace cleaner_orphaned_sitedata;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Deletes every backup file stored in a course context (component 'backup'), orphaned or not.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -25,7 +25,7 @@ namespace cleaner_orphaned_sitedata;
  */
 class backup_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be deleted.
      *
      * @var mixed
      */
@@ -34,7 +34,7 @@ class backup_cleaner {
     /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be deleted.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;
@@ -59,9 +59,9 @@ class backup_cleaner {
     }
 
     /**
-     * Delete backup files if not dryrun.
+     * Delete the backup files, or only list them in a dry run.
      *
-     * @param int $countdown Counter for logging purposes.
+     * @param int $countdown Number of files left, printed with each file in verbose mode.
      * @return void
      */
     private function delete_backup_files($countdown) {

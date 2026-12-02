@@ -17,7 +17,7 @@
 namespace cleaner_orphaned_sitedata;
 
 /**
- * Data cleaner class for orphaned sitedata.
+ * Empties $CFG->tempdir.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -25,7 +25,7 @@ namespace cleaner_orphaned_sitedata;
  */
 class tempfiles_cleaner {
     /**
-     * Dry run.
+     * True to only report what would be deleted.
      *
      * @var mixed
      */
@@ -34,7 +34,7 @@ class tempfiles_cleaner {
     /**
      * Constructor.
      *
-     * @param mixed $dryrun
+     * @param mixed $dryrun True to only report what would be deleted.
      */
     public function __construct($dryrun) {
         $this->dryrun = $dryrun;

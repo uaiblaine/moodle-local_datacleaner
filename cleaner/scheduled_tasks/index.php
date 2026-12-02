@@ -15,6 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
+ * Page that selects the scheduled tasks the cleaner disables.
  *
  * @package    cleaner_scheduled_tasks
  * @copyright  2019 Kristian Ringer <kristianringer@catalyst-au.net>
@@ -31,25 +32,24 @@ $PAGE->add_body_class('cleaner_scheduled_tasks');
 // Grab the data that we are going to display. This is a list of all scheduled tasks.
 $tasks = \core\task\manager::get_all_scheduled_tasks();
 
-// Grab this url to redirect to.
+// This page: the form's action and the target of a cancel.
 $post = new moodle_url('/local/datacleaner/cleaner/scheduled_tasks/index.php');
 
 // Then send this data to the form.
 $taskform = new \cleaner_scheduled_tasks\form\task_form($post, $tasks);
 
-// We have created the form with the correct fields and data, but we don't want to display this one.
 if ($taskform->is_cancelled()) {
-    // Redirect to settings page if we cancelled.
+    // Reload this page, discarding the submitted ticks.
     redirect($post);
 } else if ($data = $taskform->get_data()) {
-    // If we submit the form, look at the data and for each record
-    // insert the data into our cleaner_scheduled_tasks table.
+    // Sync cleaner_scheduled_tasks with the ticks: add a row for each newly ticked task,
+    // delete the row of each unticked one.
     global $DB;
 
     $taskdata = isset($data->selected) ? $data->selected : false;
     $taskdata = $taskdata ? $taskdata : (array)$data;
 
-    // Get an associative array so we can match submitted tasks to the tasks in the task_scheduled table.
+    // Classname => id. Stored classnames start with a backslash; the form's element names do not.
     $scheduledtasks = $DB->get_records_select_menu('task_scheduled', '', [], 'id', 'classname, id');
 
     foreach ($taskdata as $key => $taskenabled) {
@@ -75,7 +75,7 @@ if ($taskform->is_cancelled()) {
     }
 }
 
-// If we are here, then we are just displaying the form, and haven't cancelled or submitted it on this page.
+// Shown on first load and again after a save, which does not redirect.
 echo $OUTPUT->header();
 $taskform->display();
 echo $OUTPUT->footer();

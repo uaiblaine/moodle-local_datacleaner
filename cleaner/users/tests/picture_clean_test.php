@@ -82,6 +82,7 @@ final class picture_clean_test extends \advanced_testcase {
     public function test_execute_keeps_pictures_of_retained_users(): void {
         $this->resetAfterTest();
         $contextid = $this->create_user_with_picture('retained.user');
+        // A user to clean, so that the cleaner does not stop early with no users to update.
         $this->getDataGenerator()->create_user(['username' => 'production.user']);
         set_config('keepusernames', 'retained.user', 'cleaner_users');
 

@@ -43,7 +43,7 @@ final class clean_test extends \advanced_testcase {
 
     #[Group('baseline')]
     /**
-     * The sessions table is wiped.
+     * The sessions table is listed for truncation.
      *
      * @return void
      */
@@ -57,7 +57,7 @@ final class clean_test extends \advanced_testcase {
 
     #[Group('baseline')]
     /**
-     * The other core tables are still wiped.
+     * The other core tables are still listed for truncation.
      *
      * @return void
      */

@@ -167,7 +167,7 @@ final class matrix_test extends advanced_testcase {
     }
 
     /**
-     * A search string with multiple words matches config names containing those words together.
+     * A search string with multiple words matches a setting whose label contains the phrase ('Proxy password').
      */
     public function test_search_multiple_words(): void {
         $this->set_production(false);

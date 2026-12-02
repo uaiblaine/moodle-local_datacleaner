@@ -127,6 +127,10 @@ final class table_scrambler_test extends advanced_testcase {
     /**
      * Tests that the temporary tables are created with the correct data, sorted and without duplicates.
      *
+     * Each table keeps the field's first distinct values in id order, up to the largest prime that
+     * {@see table_scrambler::get_prime_factors()} returns for the record count (six records and two fields give
+     * [2, 3]), then sorts them, so three values per table.
+     *
      * @param array $inputdata Input records for the test table.
      * @param array $expectedfirst Expected data in the temporary first name table.
      * @param array $expectedlast Expected data in the temporary last name table.
@@ -286,7 +290,7 @@ final class table_scrambler_test extends advanced_testcase {
     }
 
     /**
-     * Tests that the prime factors for 14351 are 113 and 127.
+     * Tests that the two prime factors returned for 14351 multiply to at least 113 * 127 (= 14351) and at most 127 * 131.
      *
      * @return void
      * @covers \local_datacleaner\table_scrambler::get_prime_factors
@@ -295,7 +299,7 @@ final class table_scrambler_test extends advanced_testcase {
         $factors = table_scrambler::get_prime_factors(2, 14351);
         $product = array_product($factors);
         self::assertGreaterThanOrEqual(113 * 127, $product);
-        // We could possibly get something smaller, ensure another algorithm is not worst than our current one.
+        // The current algorithm returns [127, 131]; a different one may return a smaller product, never a larger one.
         self::assertLessThanOrEqual(127 * 131, $product);
     }
 
@@ -351,7 +355,6 @@ final class table_scrambler_test extends advanced_testcase {
         $dbmanager->create_temp_table($table);
 
         // Fill some data.
-        // Not using $DB->insert_records() because it did not exist in Moodle 26.
         foreach ($data as $row) {
             $DB->insert_record('test_names', $row);
         }

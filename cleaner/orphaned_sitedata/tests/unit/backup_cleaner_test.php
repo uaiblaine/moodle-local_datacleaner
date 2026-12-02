@@ -89,7 +89,7 @@ final class backup_cleaner_test extends orphaned_sitedata_testcase {
     }
 
     /**
-     * Creates a backup test file in the backup filearea.
+     * Creates a test file in the 'backup' component, the files backup_cleaner deletes.
      *
      * @param string $filename The filename to create.
      * @return stored_file The created file object.

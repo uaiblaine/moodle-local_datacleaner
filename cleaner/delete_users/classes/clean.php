@@ -17,7 +17,10 @@
 namespace cleaner_delete_users;
 
 /**
- * Data cleaner class for delete users.
+ * Deletes the user rows that the configured criteria do not keep.
+ *
+ * Users are deleted with plain SQL rather than delete_user(); the related rows go through the
+ * ON DELETE CASCADE foreign keys that {@see \local_datacleaner\schema_add_cascade_delete} adds.
  *
  * @package    cleaner_delete_users
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -25,16 +28,16 @@ namespace cleaner_delete_users;
  */
 class clean extends \local_datacleaner\clean {
     /**
-     * Task.
+     * Name printed in the wash output for this cleaner.
      *
      * @var string
      */
     const TASK = 'Removing old users';
 
     /**
-     * Needs cascade delete.
+     * Makes the wash add cascading foreign keys before this cleaner runs.
      *
-     * @var string
+     * @var bool
      */
     protected $needscascadedelete = true;
 
@@ -44,7 +47,7 @@ class clean extends \local_datacleaner\clean {
     public static function execute() {
         global $DB;
 
-        // Get the settings, handling the case where new ones (dev) haven't been set yet.
+        // With no saved settings, get_user_criteria() still keeps site admins, but not recently active users.
         $config = get_config('cleaner_delete_users');
         $numusers = self::get_user_count($config);
 
@@ -53,7 +56,6 @@ class clean extends \local_datacleaner\clean {
             return;
         }
 
-        // Get on with the real work!
         if (self::$options['dryrun']) {
             echo 'Would delete ' . $numusers . " users.\n";
         } else {
@@ -67,7 +69,7 @@ class clean extends \local_datacleaner\clean {
             }
             echo 'Deleted ' . $numusers . " users.\n";
 
-            // Now clean broken contexts.
+            // The SQL delete leaves the contexts of the deleted users behind.
             echo "Cleaning up context records.\n";
             \context_helper::cleanup_instances();
         }

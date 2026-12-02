@@ -21,20 +21,20 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/adminlib.php');
 
 /**
- * Data cleaner class for environment matrix.
+ * Applies the environment matrix values saved for the environment whose URL is this site's wwwroot.
  *
  * @package    cleaner_environment_matrix
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class clean extends \local_datacleaner\clean {
-    /** @var string The name of the task. */
+    /** @var string Name printed in the wash output for this cleaner. */
     const TASK = 'Environment matrix configuration';
 
     /**
-     * Get the settings section url.
-     * @param string $name Section name.
-     * @return \moodle_url The URL of the settings section.
+     * Get the settings section url: the matrix has its own admin page instead of a settings section.
+     * @param string $name Section name (unused).
+     * @return \moodle_url The URL of the matrix page.
      */
     public static function get_settings_section_url($name) {
         return new \moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
@@ -65,7 +65,7 @@ class clean extends \local_datacleaner\clean {
         foreach ($environments as $environment) {
             // This should only match once.
             if ($environment->wwwroot == $CFG->wwwroot) {
-                // Lets clean up the rest of the data.
+                // With --reset, drop the values saved for every other environment.
                 if ($reset) {
                     mtrace("Purging other environments data.");
 
@@ -77,7 +77,8 @@ class clean extends \local_datacleaner\clean {
                 // Obtain the data for this environment only.
                 $matrixdata = local\matrix::get_matrix_data($environment);
 
-                // Set Admin User for admin_write_settings perms.
+                // The admin tree holds only the settings the current user may configure,
+                // so build it as the main admin.
                 \core\session\manager::set_user(get_admin());
 
                 // Build admin tree once for all setting lookups.
@@ -88,7 +89,7 @@ class clean extends \local_datacleaner\clean {
                     foreach ($items as $name => $env) {
                         $config = $env[$environment->id];
 
-                        // Set_config requires a null 'plugin' value when updating core configuration values.
+                        // A core setting needs a null plugin: set_config() with 'core' would write to config_plugins.
                         $config->plugin = ($config->plugin == 'core') ? null : $config->plugin;
 
                         // First, set config in database.
@@ -99,7 +100,8 @@ class clean extends \local_datacleaner\clean {
                             set_config($config->config, $config->value, $config->plugin);
                         }
 
-                        // Get strings in nicer format for reuse.
+                        // A settings page keys each setting by its plugin and name joined with no separator;
+                        // core settings have no plugin part.
                         $configname = $config->config;
                         $pluginname = $config->plugin;
                         $elementname = $pluginname . $configname;
@@ -123,9 +125,11 @@ class clean extends \local_datacleaner\clean {
                             mtrace("{$config->plugin}:{$relevantobject->name}->write_setting('{$config->value}')");
                         }
                         if ($relevantobject != '' && $relevantobject->plugin == $pluginname) {
-                            // Get setting object back out of config control.
+                            // Read back the value just stored with set_config().
                             $settings = $relevantobject->get_setting();
-                            // Reset to fire additional validation/actions.
+                            // Write it again through the setting, so its validation and any side
+                            // effects of its write_setting() run. Settings whose form data differs from
+                            // the stored value, such as durations, ignore it.
                             $errors = $relevantobject->write_setting($settings);
                             // Log any errors that might have been thrown.
                             if ($errors != '') {

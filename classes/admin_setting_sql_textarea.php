@@ -19,8 +19,8 @@ namespace local_datacleaner;
 /**
  * A textarea admin setting that auto-sizes to fit its content.
  *
- * Rows are computed from the stored value on page load, and a small
- * inline script keeps the height in sync as the user types.
+ * A small inline script sets the height from the content on page load and
+ * keeps it in sync as the user types; the text is shown in a monospace font.
  *
  * @package    local_datacleaner
  * @author     Brendan Heywood <brendan@catalyst-au.net>

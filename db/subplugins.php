@@ -15,7 +15,10 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Version details.
+ * Subplugin types, read from db/subplugins.json.
+ *
+ * A legacy copy: Moodle 5.3 reads only db/subplugins.json, never loads this file, and throws a coding_exception
+ * when this file exists without the JSON file.
  *
  * @package    local_datacleaner
  * @copyright  2015 Brendan Heywood <brendan@catalyst-au.net>
