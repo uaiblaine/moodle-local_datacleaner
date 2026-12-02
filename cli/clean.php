@@ -65,11 +65,13 @@ Options:
      --run-pre-wash   Run the washing process for the pre-restore step
      --run-post-wash  Run the washing process for the post-restore step
      --dryrun         Print an overview of what would run
-     --force          Skip all prod detection safety checks
+     --force          Skip the check of the production URL saved in the database (missing, or equal
+                      to this site's URL). The config.php flag, a production URL pinned in config.php
+                      and the Environment bar's production URL are always checked
  -v, --verbose        Be noisy about what is being done or would be done
 
 Environment matrix options
-     --reset          This will clear the configured items for other environments
+     --reset          Clear the values saved for other environments even when the matrix is set to keep them
 
 Example:
 \$sudo -u www-data /usr/bin/php local/datacleaner/cli/clean.php --run
@@ -83,21 +85,23 @@ if (
     !$options['dryrun']
 ) {
     echo $help;
-    die;
+    die();
 }
 
 if ($options['help']) {
     echo $help;
-    die;
+    die();
 }
 
+// Before the first message: a dry run must not write the log file or the config log.
+clean::set_options(['dryrun' => (bool) $options['dryrun'], 'verbose' => (bool) $options['verbose']]);
+
 if ($options['force']) {
-    print_message("Safety checks skipped due to --force command line option.\n", true);
-} else {
-    $wouldhavedied = safety_checks($options['dryrun']);
-    if ($wouldhavedied) {
-        print_message("Remaining output shows what will happen if you force execution or deal with safety issues.\n");
-    }
+    print_message("--force: the check of the production URL saved in the database is skipped.\n", true);
+}
+$wouldhavedied = safety_checks($options['dryrun'], false, $options['force']);
+if ($wouldhavedied) {
+    print_message("Remaining output lists the cleaners that would run once the safety issues are dealt with.\n");
 }
 
 // Output goes through debugging(DEBUG_DEVELOPER), so --verbose must raise the debug level.

@@ -46,8 +46,9 @@ $settings->add(
     )
 );
 
-if (class_exists('\local_envbar\local\envbarlib')) {
-    $environments = \local_envbar\local\envbarlib::get_records();
+$envbar = \core\di::get(\local_datacleaner\local\envbar::class);
+if ($envbar->is_installed()) {
+    $environments = $envbar->get_records();
     foreach ($environments as $env) {
         $key = \cleaner_custom_sql_post\clean::get_env_config_key($env->showtext);
         $settings->add(

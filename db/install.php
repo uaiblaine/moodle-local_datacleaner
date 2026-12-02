@@ -25,11 +25,13 @@
 /**
  * Records this site's wwwroot as the production URL ($CFG->original_wwwroot).
  *
- * The CLI and the postwash task refuse to wash a site whose wwwroot matches it. The value is base64-encoded
+ * The CLI and the postwash task refuse to wash a site whose wwwroot matches it. A production URL already
+ * stored (a reinstall) or pinned in config.php is kept. The value is base64-encoded
  * so that a database-wide search and replace of the URL on a copy of the site leaves it intact.
  */
 function xmldb_local_datacleaner_install() {
     global $CFG;
-    $originalwwwroot = base64_encode($CFG->wwwroot);
-    set_config('original_wwwroot', $originalwwwroot);
+    if (!\local_datacleaner\lib::is_original_wwwroot_set() && !\local_datacleaner\lib::is_original_wwwroot_pinned()) {
+        \local_datacleaner\lib::set_original_wwwroot($CFG->wwwroot);
+    }
 }

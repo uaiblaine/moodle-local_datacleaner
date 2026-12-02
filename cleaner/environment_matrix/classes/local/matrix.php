@@ -20,6 +20,8 @@ use admin_setting_confightmleditor;
 use admin_setting_configtextarea;
 use admin_setting_heading;
 use local_datacleaner\lib;
+use local_datacleaner\local\envbar;
+use local_datacleaner\local\secrets;
 use stdClass;
 
 /**
@@ -31,7 +33,7 @@ use stdClass;
  */
 class matrix {
     /** @var string Placeholder displayed instead of secret or forced production values. */
-    const REDACTED = '*****';
+    const REDACTED = secrets::MASK;
 
     /** @var array|null Cache of secret settings, keyed by plugin then setting name. */
     private static $secretsettings = null;
@@ -127,24 +129,23 @@ class matrix {
      * @return bool
      */
     public static function is_secret_like(string $configname): bool {
-        return preg_match(
-            '/pass(word|wd)?|secret|token|apikey|api_key|privatekey|salt|credential/i',
-            $configname
-        );
+        return secrets::is_secret_name($configname);
     }
 
     /**
      * Returns true if the value of this setting must not be displayed.
      *
-     * Only production values are redacted, as non-production values are not real.
-     * On production, secrets, settings whose name looks like a secret and values forced in config.php are redacted.
+     * Only production values are redacted: they are the live ones, and a non-production value shown in an
+     * editable field must not be replaced by the mask on save. On production (by the data cleaner's or the
+     * Environment bar's URL), secrets, settings whose name looks like a secret and values forced in
+     * config.php are redacted; {@see redact_value()} also redacts a value that looks like a secret.
      *
      * @param string $configname
      * @param string $plugin
      * @return bool
      */
     public static function should_redact(string $configname, string $plugin): bool {
-        return lib::is_original_wwwroot() &&
+        return lib::is_production_site() &&
             (
                 self::is_forced_value($configname, $plugin) ||
                 self::is_secret($configname, $plugin) ||
@@ -153,7 +154,22 @@ class matrix {
     }
 
     /**
-     * Redact a value if the setting is a secret or forced. Empty values are left as is.
+     * Must this value of this setting be hidden: a production value of a secret or forced setting, or a
+     * production value shaped like a secret ({@see secrets::looks_secret()}), whatever the setting is called?
+     *
+     * @param mixed $value
+     * @param string $configname
+     * @param string $plugin
+     * @return bool
+     */
+    public static function is_redacted($value, string $configname, string $plugin): bool {
+        return self::should_redact($configname, $plugin)
+            || (lib::is_production_site() && secrets::looks_secret($value));
+    }
+
+    /**
+     * Redact a value if the setting is a secret or forced, or the value looks like a secret, on production.
+     * Empty values are left as is.
      *
      * @param mixed $value
      * @param string $configname
@@ -164,7 +180,7 @@ class matrix {
         if ($value === null || $value === false || $value === '') {
             return $value;
         }
-        return self::should_redact($configname, $plugin) ? self::REDACTED : $value;
+        return self::is_redacted($value, $configname, $plugin) ? self::REDACTED : $value;
     }
 
     /**
@@ -197,18 +213,21 @@ class matrix {
      */
     public static function get_production_config_warning(bool $html = false): ?string {
         $original = lib::get_original_wwwroot();
-        $envbar = self::environmentbar_exists() ? \local_envbar\local\envbarlib::getprodwwwroot() : '';
+        $envbar = lib::get_envbar_prod_wwwroot();
 
         if (empty($original)) {
             $key = 'prodconfig_nooriginalwwwroot';
         } else if (empty($envbar)) {
             $key = 'prodconfig_noenvbarprodwwwroot';
-        } else if ($original !== $envbar) {
+        } else if (!lib::same_site($original, $envbar)) {
             $key = 'prodconfig_mismatch';
         } else {
             return null;
         }
 
+        // The message is printed and logged: no user or password of a URL goes into it.
+        $original = lib::redact_url((string) $original);
+        $envbar = lib::redact_url((string) $envbar);
         $a = (object) [
             'original' => $html ? s($original) : $original,
             'envbar' => $html ? s($envbar) : $envbar,
@@ -221,11 +240,7 @@ class matrix {
      * @return bool
      */
     public static function environmentbar_exists() {
-        if (class_exists('\local_envbar\local\envbarlib')) {
-            return true;
-        }
-
-        return false;
+        return \core\di::get(envbar::class)->is_installed();
     }
 
     /**
@@ -261,7 +276,8 @@ class matrix {
                 $record->plugin = (empty($setting->plugin) ? 'core' : $setting->plugin);
                 $record->name = $setting->name;
 
-                $redact = self::should_redact($record->name, $record->plugin);
+                $value = get_config($record->plugin, $record->name);
+                $redact = self::is_redacted($value, $record->name, $record->plugin);
 
                 // The admin search also matches on values, do not reveal that a redacted value matched.
                 if (
@@ -273,7 +289,7 @@ class matrix {
                     continue;
                 }
 
-                $record->value = self::redact_value(get_config($record->plugin, $record->name), $record->name, $record->plugin);
+                $record->value = self::redact_value($value, $record->name, $record->plugin);
 
                 $record->textarea = false;
                 $record->display = true;
@@ -324,14 +340,14 @@ class matrix {
             $record->name = $setting->name;
 
             // Do not reveal that a redacted value matched the search term.
+            $value = get_config($record->plugin, $record->name);
             if (
-                self::should_redact($record->name, $record->plugin) &&
+                self::is_redacted($value, $record->name, $record->plugin) &&
                 !self::matches_non_value($search, [$record->name, $record->plugin])
             ) {
                 continue;
             }
 
-            $value = get_config($record->plugin, $record->name);
             $record->value = self::redact_value($value, $record->name, $record->plugin);
             $record->textarea = false;
             $record->display = true;
@@ -347,36 +363,57 @@ class matrix {
     }
 
     /**
-     * Get the environments configured in local_envbar, after refreshing cleaner_environment_matrix from them.
+     * Get the environments configured in local_envbar, as saved in cleaner_environment_matrix.
      *
-     * Requires local_envbar. On the production site, the Production pseudo-environment (id -1) comes first.
+     * Reads only: {@see refresh_environments()} brings the rows up to date, on a POST or in the wash. On the
+     * production site (local_envbar's production URL), the Production pseudo-environment (id -1) comes first.
+     * Without local_envbar there are no environments.
+     *
      * @return array Environment records keyed by id.
      */
     public static function get_environments() {
         global $CFG;
 
-        self::populate_envbar_environments();
-
         $records = self::filter_envbar_environments();
 
         $data = [];
 
-        $prod = new stdClass();
-        $prod->id = -1;
-        $prod->environment = 'Production';
-        $prod->wwwroot = \local_envbar\local\envbarlib::getprodwwwroot();
-
-        // If we are on the production system, apply the production environment to assist with setting config data.
-        if ($prod->wwwroot == $CFG->wwwroot) {
+        $prodwwwroot = lib::get_envbar_prod_wwwroot();
+        if ($prodwwwroot !== null && lib::same_site($prodwwwroot, $CFG->wwwroot)) {
+            // On the production system, show the production column to assist with setting config data.
+            $prod = new stdClass();
+            $prod->id = -1;
+            $prod->environment = 'Production';
+            $prod->wwwroot = $prodwwwroot;
             $data = ['-1' => $prod];
         }
 
         // The Production environment will be the first element of this array.
-        if (!empty($records)) {
-            return $data + $records;
-        }
+        return $data + $records;
+    }
 
-        return $data;
+    /**
+     * Do the saved environment rows lag behind local_envbar (an environment without a row, or a renamed one)?
+     *
+     * @return bool
+     */
+    public static function environments_need_refresh(): bool {
+        global $DB;
+
+        $rows = $DB->get_records('cleaner_environment_matrix');
+        foreach (\core\di::get(envbar::class)->get_records() as $env) {
+            $found = false;
+            foreach ($rows as $row) {
+                if ($row->wwwroot == $env->matchpattern) {
+                    $found = $row->environment == $env->showtext;
+                    break;
+                }
+            }
+            if (!$found) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -384,16 +421,14 @@ class matrix {
      *
      * @return bool False when local_envbar is not installed.
      */
-    public static function populate_envbar_environments() {
+    public static function refresh_environments() {
         global $DB;
 
         if (!self::environmentbar_exists()) {
             return false;
         }
 
-        $environments = \local_envbar\local\envbarlib::get_records();
-
-        foreach ($environments as $env) {
+        foreach (\core\di::get(envbar::class)->get_records() as $env) {
             $select = $DB->sql_compare_text('wwwroot') . ' = ' . $DB->sql_compare_text(':wwwroot');
             $params = ['wwwroot' => $env->matchpattern];
             $record = $DB->get_record_select('cleaner_environment_matrix', $select, $params);
@@ -404,7 +439,7 @@ class matrix {
 
             if (empty($record)) {
                 $DB->insert_record('cleaner_environment_matrix', $data);
-            } else {
+            } else if ($record->environment != $data->environment) {
                 $data->id = $record->id;
                 $DB->update_record('cleaner_environment_matrix', $data);
             }
@@ -414,20 +449,19 @@ class matrix {
     }
 
     /**
-     * Returns a filtered list of environments that has been configured in Environment bar.
+     * Returns the saved environments that local_envbar still configures.
      *
      * Environments deleted from the Environment bar config are left out, although their rows remain.
      *
-     * @return array|bool Records keyed by id, or false when local_envbar is not installed.
+     * @return array Records keyed by id; empty when local_envbar is not installed.
      */
     public static function filter_envbar_environments() {
         global $DB;
 
-        if (!self::environmentbar_exists()) {
-            return false;
+        $environments = \core\di::get(envbar::class)->get_records();
+        if (!$environments) {
+            return [];
         }
-
-        $environments = \local_envbar\local\envbarlib::get_records();
 
         $records = $DB->get_records('cleaner_environment_matrix');
 
@@ -466,7 +500,7 @@ class matrix {
 
         $records = $DB->get_records('cleaner_environment_matrixd', $params);
 
-        $isprod = lib::is_original_wwwroot();
+        $isprod = lib::is_production_site();
 
         foreach ($records as $record) {
             if ($isprod) {
@@ -511,15 +545,16 @@ class matrix {
     /**
      * Delete the saved values of every environment except the given one.
      *
-     * @param integer $environment Id of the environment to keep.
+     * @param int|null $keepenvid Id of the environment to keep; null deletes the values of every environment,
+     *                            said explicitly so that a missing or 0 id never means "all".
      */
-    public static function purge_data_except_environment($environment) {
+    public static function purge_other_environments(?int $keepenvid): void {
         global $DB;
 
-        $select = "envid != $environment";
-
-        $params = ['envid' => $environment];
-
-        $DB->delete_records_select('cleaner_environment_matrixd', $select, $params);
+        if ($keepenvid === null) {
+            $DB->delete_records('cleaner_environment_matrixd');
+            return;
+        }
+        $DB->delete_records_select('cleaner_environment_matrixd', 'envid <> :envid', ['envid' => $keepenvid]);
     }
 }

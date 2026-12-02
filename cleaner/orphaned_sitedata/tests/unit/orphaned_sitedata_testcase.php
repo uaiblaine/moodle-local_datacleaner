@@ -18,7 +18,6 @@ namespace cleaner_orphaned_sitedata\tests\unit;
 
 use advanced_testcase;
 use context_course;
-use ReflectionMethod;
 use stored_file;
 
 defined('MOODLE_INTERNAL') || die();
@@ -80,18 +79,7 @@ class orphaned_sitedata_testcase extends advanced_testcase {
      * @return bool True if readable, false otherwise.
      */
     protected function file_is_readable(stored_file $file) {
-        if (class_exists('file_system')) {
-            $filestorage = get_file_storage();
-            $filesystem = $filestorage->get_file_system();
-            $contenthash = $file->get_contenthash(); // Bypass trash recovery.
-            return $filesystem->is_file_readable_locally_by_hash($contenthash);
-        } else {
-            // Moodle before 3.3 has no file_system class: the content path is only reachable through a protected method.
-            $reflection = new ReflectionMethod(stored_file::class, 'get_pathname_by_contenthash');
-            $reflection->setAccessible(true);
-            $path = $reflection->invoke($file);
-            $isreadable = is_readable($path);
-        }
-        return $isreadable;
+        $filesystem = get_file_storage()->get_file_system();
+        return $filesystem->is_file_readable_locally_by_hash($file->get_contenthash());
     }
 }

@@ -73,9 +73,11 @@ if ($taskform->is_cancelled()) {
             $DB->insert_record('cleaner_scheduled_tasks', $taskinsert);
         }
     }
+
+    // Back to a GET, so a reload does not post the form again.
+    redirect($post, get_string('changessaved'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
 
-// Shown on first load and again after a save, which does not redirect.
 echo $OUTPUT->header();
 $taskform->display();
 echo $OUTPUT->footer();

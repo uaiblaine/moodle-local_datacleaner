@@ -35,8 +35,10 @@ global $DB;
 // before it changes the ownership of the target directory.
 echo "Remaining files...\n";
 
+// Streamed row by row: a large site has millions of hashes.
 $sql = "SELECT DISTINCT contenthash FROM {files} WHERE filename != '.'";
-$result = $DB->get_records_sql($sql);
+$result = $DB->get_recordset_sql($sql);
 foreach ($result as $hash) {
     echo "{$hash->contenthash}\n";
 }
+$result->close();

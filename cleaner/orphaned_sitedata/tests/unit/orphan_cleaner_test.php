@@ -90,6 +90,63 @@ final class orphan_cleaner_test extends orphaned_sitedata_testcase {
     }
 
     /**
+     * The file pool is $CFG->filedir, wherever config.php puts it: with it moved, the default
+     * dataroot/filedir is not scanned.
+     */
+    public function test_it_scans_cfg_filedir(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest(true);
+
+        $file = $this->create_test_file('test_it_scans_cfg_filedir.test');
+        $DB->delete_records('files', ['id' => $file->get_id()]); // Make it orphaned.
+
+        $CFG->filedir = make_request_directory();
+        $cleaner = new orphan_cleaner(false);
+        $this->execute($cleaner);
+        $this->assertSame([realpath($CFG->filedir)], $cleaner->get_scanned_directories());
+        $this->assertTrue($this->file_is_readable($file));
+
+        // Control: back on the real pool, the orphan goes.
+        unset($CFG->filedir);
+        $this->execute(new orphan_cleaner(false));
+        $this->assertFalse($this->file_is_readable($file));
+    }
+
+    /**
+     * A missing file pool is skipped, not scanned from the file system root.
+     */
+    public function test_it_skips_a_missing_directory(): void {
+        global $CFG;
+        $this->resetAfterTest(true);
+
+        $CFG->filedir = make_request_directory() . '/missing';
+        // A dry run, so a broken guard could only read the file system root, never delete there.
+        $cleaner = new orphan_cleaner(true);
+        $output = $this->execute($cleaner);
+
+        $this->assertSame([], $cleaner->get_scanned_directories());
+        $this->assertStringContainsString('skipping', $output);
+    }
+
+    /**
+     * The automated backup destination, a flat directory of backup files, is never scanned.
+     */
+    public function test_it_does_not_scan_the_backup_destination(): void {
+        $this->resetAfterTest(true);
+
+        $destination = make_request_directory();
+        mkdir($destination . '/00');
+        file_put_contents($destination . '/00/backup.mbz', 'backup');
+        set_config('backup_auto_destination', $destination, 'backup');
+
+        $cleaner = new orphan_cleaner(false);
+        $this->execute($cleaner);
+
+        $this->assertFileExists($destination . '/00/backup.mbz');
+        $this->assertNotContains(realpath($destination), $cleaner->get_scanned_directories());
+    }
+
+    /**
      * Creates a test file in component 'course', path '/orphanfiles/'.
      *
      * @param string $filename The filename to create.

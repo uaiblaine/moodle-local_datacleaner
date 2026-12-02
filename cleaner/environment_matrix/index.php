@@ -27,14 +27,11 @@ require_once($CFG->libdir . '/adminlib.php');
 
 admin_externalpage_setup('cleaner_environment_matrix');
 
-// Disable the legacy browser XSS auditor for this page.
-header('X-XSS-Protection:0');
-
 $PAGE->requires->js_call_amd('cleaner_environment_matrix/matrix', 'init');
 $PAGE->add_body_class('cleaner_environment_matrix');
 
 // Check to see if the environment bar exists.
-if (!class_exists('\local_envbar\local\envbarlib')) {
+if (!\cleaner_environment_matrix\local\matrix::environmentbar_exists()) {
     echo $OUTPUT->header();
     echo html_writer::tag('h2', get_string('missingenvbar', 'cleaner_environment_matrix'));
     echo $OUTPUT->footer();
@@ -61,19 +58,23 @@ if ($warning) {
     exit;
 }
 
+// Bring the environment rows up to date with local_envbar: a write, so only on a POST with the session key.
+if (optional_param('refreshenvironments', 0, PARAM_BOOL)) {
+    // Only the button's POST: a GET is refused even with a valid sesskey.
+    if (!data_submitted()) {
+        throw new \moodle_exception('invalidrequest', 'error');
+    }
+    require_sesskey();
+    \cleaner_environment_matrix\local\matrix::refresh_environments();
+    redirect(new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php'));
+}
+
 $configitems = \cleaner_environment_matrix\local\matrix::get_matrix_data();
 $environments = \cleaner_environment_matrix\local\matrix::get_environments();
 $searchitems = [];
 
-// Search value may come from a direct GET param (?search=...) or, when submitted via
-// the form's Save/Search buttons, from inside the 'searchgroup' form group in POST.
+// The search box sits in a form group added without its group name, so it posts as 'search' too.
 $search = optional_param('search', null, PARAM_TEXT);
-if (empty($search)) {
-    $searchgroupdata = optional_param_array('searchgroup', [], PARAM_RAW);
-    if (!empty($searchgroupdata['search'])) {
-        $search = clean_param($searchgroupdata['search'], PARAM_TEXT);
-    }
-}
 if (!empty($search)) {
     $searchitems = \cleaner_environment_matrix\local\matrix::search($search, $configitems);
 }
@@ -196,5 +197,12 @@ if (!empty($search)) {
 $matrix = new \cleaner_environment_matrix\form\matrix($post, $customdata);
 
 echo $OUTPUT->header();
+if (\cleaner_environment_matrix\local\matrix::environments_need_refresh()) {
+    echo $OUTPUT->notification(get_string('refreshenvironments_desc', 'cleaner_environment_matrix'), 'info');
+    echo $OUTPUT->single_button(
+        new moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php', ['refreshenvironments' => 1]),
+        get_string('refreshenvironments', 'cleaner_environment_matrix')
+    );
+}
 $matrix->display();
 echo $OUTPUT->footer();

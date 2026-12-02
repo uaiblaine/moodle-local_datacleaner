@@ -45,7 +45,7 @@ class clean extends \local_datacleaner\clean {
         $where = '';
         $params = [];
 
-        $names = isset($config->names) ? explode("\n", $config->names) : [];
+        $names = \local_datacleaner\lib::split_list($config->names ?? '');
         foreach ($names as $name) {
             $name = trim($name);
             if (empty($name)) {
@@ -57,7 +57,7 @@ class clean extends \local_datacleaner\clean {
             $where .= " name LIKE ?";
             $params[] = $name;
         }
-        $values = isset($config->vals) ? explode("\n", $config->vals) : [];
+        $values = \local_datacleaner\lib::split_list($config->vals ?? '');
         foreach ($values as $val) {
             $val = trim($val);
             if (empty($val)) {

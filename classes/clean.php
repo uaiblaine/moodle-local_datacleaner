@@ -30,6 +30,19 @@ use core\base;
  */
 abstract class clean {
     /**
+     * Cleaners with a sortorder at or above this run in the post-wash, the others in the pre-wash.
+     *
+     * {@see run_wash()}, the management page and the post-wash task read this one value.
+     */
+    const POSTWASH_SORTORDER = 200;
+
+    /** @var string Resource of the core lock that serialises washes across processes and web nodes. */
+    const WASH_LOCK = 'wash';
+
+    /** @var int Seconds a wash lock lives before a lock factory with expiry may reclaim it (a week). */
+    const WASH_LOCK_LIFETIME = 604800;
+
+    /**
      * Time of the last status line of each running task, keyed by task name.
      *
      * @var array
@@ -48,6 +61,14 @@ abstract class clean {
         'verbose' => false,
         'dryrun' => false,
     ];
+
+    /**
+     * Is the current run refused by the safety rule? A refused run prints its reasons and writes nothing:
+     * no clean.log line, no config log row and no lastwash setting.
+     *
+     * @var bool
+     */
+    private static $refused = false;
 
     /**
      * Whether {@see run_wash()} must add the ON DELETE CASCADE foreign keys of
@@ -89,6 +110,47 @@ abstract class clean {
         }
 
         self::$options = array_merge(self::$options, $options);
+    }
+
+    /**
+     * Merge runtime options into the ones every cleaner reads, before any cleaner is built.
+     *
+     * The CLI calls it first, so that {@see log()} already knows about a dry run.
+     *
+     * @param array $options Options such as 'dryrun' and 'verbose'.
+     */
+    public static function set_options(array $options): void {
+        self::$options = array_merge(self::$options, $options);
+    }
+
+    /**
+     * Mark the current run as refused by the safety rule, or not; {@see log()} and {@see debug_info()} then
+     * print without writing.
+     *
+     * Set by {@see run_wash()} and by safety_checks() of the CLI, before either prints the reasons.
+     *
+     * @param bool $refused True when {@see lib::get_unsafe_reasons()} gave a reason.
+     */
+    public static function set_refused(bool $refused): void {
+        self::$refused = $refused;
+    }
+
+    /**
+     * Is the current run refused by the safety rule?
+     *
+     * @return bool
+     */
+    public static function is_refused(): bool {
+        return self::$refused;
+    }
+
+    /**
+     * Is the current run a dry run?
+     *
+     * @return bool
+     */
+    public static function is_dryrun(): bool {
+        return !empty(self::$options['dryrun']);
     }
 
     /**
@@ -147,7 +209,8 @@ abstract class clean {
         $itemno = static::$step;
         $total = static::$maxsteps;
 
-        $perc = $itemno * 100 / $total;
+        // A task of no steps is complete from the start.
+        $perc = $total > 0 ? $itemno * 100 / $total : 100;
         $timeleft = null;
 
         if (isset(self::$tasks[$taskname])) {
@@ -203,7 +266,7 @@ abstract class clean {
         if (static::$step == static::$maxsteps) {
             static::$exectime += microtime(true);
             if (!isset(self::$options['verbose']) || self::$options['verbose'] == true) {
-                echo "Execution took ", gmdate("H:i:s", static::$exectime), PHP_EOL;
+                echo "Execution took ", gmdate("H:i:s", (int) static::$exectime), PHP_EOL;
             }
         }
     }
@@ -232,7 +295,7 @@ abstract class clean {
             $criteria['ignored_uids'] = explode(',', $CFG->siteadmins);
         }
 
-        $keepusernames = isset($config->keepusernames) ? trim($config->keepusernames) : "";
+        $keepusernames = isset($config->keepusernames) ? trim((string) $config->keepusernames) : "";
         if (!empty($keepusernames)) {
             $criteria['ignored_usernames'] = $keepusernames;
         }
@@ -244,7 +307,7 @@ abstract class clean {
      * Build the SQL conditions on {user} for the criteria provided.
      *
      * @param  array $criteria Keys timestamp (lastaccess before), ignored_uids, ignored_usernames
-     *                         (comma-separated) and deleted; each one is optional.
+     *                         (separated by commas or line breaks) and deleted; each one is optional.
      *
      * @return array [$sql, $params]: $sql is a run of ' AND ...' conditions to append to a WHERE
      *               clause, or '' when no criterion applies.
@@ -267,7 +330,7 @@ abstract class clean {
         }
 
         if (isset($criteria['ignored_usernames'])) {
-            $keepusernames = explode(',', $criteria['ignored_usernames']);
+            $keepusernames = lib::split_list($criteria['ignored_usernames'], true);
             if (!empty($keepusernames)) {
                 foreach ($keepusernames as &$name) {
                     $name = clean_param($name, PARAM_USERNAME);
@@ -318,23 +381,6 @@ abstract class clean {
 
         $uids = $DB->get_records_select('user', 'id > 2 ' . $where, $whereparams, 'id', 'id', $offset, 10000);
         return array_keys($uids);
-    }
-
-    /**
-     * Delete a list of records in chunks.
-     *
-     * @param string $table The table from which to delete records
-     * @param string $field The field against which to compare values
-     * @param array $ids An array of IDs to match
-     */
-    public static function delete_records_list_chunked($table, $field, $ids) {
-        global $DB;
-
-        $chunks = array_chunk($ids, 65000);
-        foreach ($chunks as &$chunk) {
-            [$sql, $params] = $DB->get_in_or_equal($chunk);
-            $DB->delete_records_list($table, $field, $params);
-        }
     }
 
     /**
@@ -390,9 +436,11 @@ abstract class clean {
             $params = array_merge($params, $sqlparams);
         }
 
-        // The courses criterion is a keep list: its shortnames are excluded.
-        if (isset($criteria['courses'])) {
-            [$sql, $sqlparams] = $DB->get_in_or_equal(explode("\n", $criteria['courses']), SQL_PARAMS_NAMED, 'course_', false);
+        // The courses criterion is a keep list: its shortnames are excluded. A browser posts the textarea
+        // with CRLF line endings, so every line ending counts.
+        $keep = isset($criteria['courses']) ? lib::split_list($criteria['courses']) : [];
+        if ($keep) {
+            [$sql, $sqlparams] = $DB->get_in_or_equal($keep, SQL_PARAMS_NAMED, 'course_', false);
             $extrasql .= ' AND shortname ' . $sql;
             $params = array_merge($params, $sqlparams);
         }
@@ -401,10 +449,33 @@ abstract class clean {
     }
 
     /**
+     * Run one statement with bound parameters; nothing runs in a dry run.
+     *
+     * For SQL the code builds from values (a task class name, say): on MySQL and MariaDB a backslash
+     * inside a quoted literal is an escape, so a class name such as \core\task\x written into the
+     * statement would not reach the database as written.
+     *
+     * @param string $sql One statement with ? placeholders.
+     * @param array $params Values for the placeholders, in order.
+     * @return void
+     */
+    protected static function execute_bound(string $sql, array $params): void {
+        global $DB;
+
+        if (!empty(self::$options['verbose'])) {
+            mtrace("Executing: {$sql}");
+        }
+        if (!empty(self::$options['dryrun'])) {
+            return;
+        }
+        $DB->execute($sql, $params);
+    }
+
+    /**
      * Run semicolon-separated SQL statements in one transaction; nothing runs in a dry run.
      *
-     * Each single-quoted literal is turned into a bound parameter, so a literal that contains a
-     * semicolon or an escaped quote ('') is not supported.
+     * Each single-quoted literal becomes a bound parameter, see {@see split_sql()}. SQL built from
+     * values goes through {@see execute_bound()} instead.
      *
      * @param  string $sql
      */
@@ -423,15 +494,149 @@ abstract class clean {
         }
 
         $transaction = $DB->start_delegated_transaction();
-        foreach (array_map('trim', explode(";", $sql)) as $sql1) {
-            if (!empty($sql1)) {
-                $params = [];
-                preg_match_all("('(.+?)')", $sql1, $params);
-                $sql1 = preg_replace("('(.+?)')", '?', $sql1);
-                $DB->execute($sql1, $params[1]);
-            }
+        foreach (self::split_sql($sql) as [$statement, $params]) {
+            $DB->execute($statement, $params);
         }
         $transaction->allow_commit();
+    }
+
+    /**
+     * Split SQL into statements on the semicolons outside quoted text and comments, and turn each
+     * single-quoted literal into a ? placeholder with its value as a parameter.
+     *
+     * What the parser knows, so that a semicolon or quote inside it never splits or ends a statement early:
+     * - `--` line comments and block comments (and `#` comments on MySQL and MariaDB), which are
+     *   dropped, so a `?` or `:name` in a comment cannot reach the placeholder count of the database layer;
+     * - single-quoted literals, with a doubled quote (`'it''s'` is the value it's) and, on MySQL and MariaDB
+     *   only, a backslash escape (`'it\'s'`);
+     * - double-quoted and backtick-quoted names, copied as they are;
+     * - on PostgreSQL, dollar-quoted text (`$$ ... $$` and `$tag$ ... $tag$`), copied as it is.
+     * A `?` or `:name` left inside a copied name or a dollar-quoted body is still seen by core, which refuses
+     * the statement when the placeholder count does not match. Empty statements are dropped.
+     *
+     * @param string $sql The SQL typed into a cleaner's setting.
+     * @param string|null $dbfamily The database family ('mysql', 'postgres', ...); the site's when null.
+     * @return array List of [statement, parameters].
+     */
+    public static function split_sql(string $sql, ?string $dbfamily = null): array {
+        global $DB;
+
+        $dbfamily ??= $DB->get_dbfamily();
+        $mysql = $dbfamily === 'mysql';
+        $postgres = $dbfamily === 'postgres';
+        $statements = [];
+        $current = '';
+        $params = [];
+        $length = strlen($sql);
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $sql[$i];
+            $next = $i + 1 < $length ? $sql[$i + 1] : '';
+
+            // A line comment runs to the end of the line, which stays.
+            if (($char === '-' && $next === '-') || ($mysql && $char === '#')) {
+                $end = strpos($sql, "\n", $i);
+                $i = $end === false ? $length : $end - 1;
+                continue;
+            }
+
+            // A block comment is dropped and leaves a space, so the words around it do not join.
+            if ($char === '/' && $next === '*') {
+                $end = strpos($sql, '*/', $i + 2);
+                $i = $end === false ? $length : $end + 1;
+                $current .= ' ';
+                continue;
+            }
+
+            if ($char === "'") {
+                $value = '';
+                for ($i++; $i < $length; $i++) {
+                    if ($mysql && $sql[$i] === '\\' && $i + 1 < $length) {
+                        $i++;
+                        $value .= self::unescape_mysql($sql[$i]);
+                        continue;
+                    }
+                    if ($sql[$i] === "'") {
+                        if ($i + 1 < $length && $sql[$i + 1] === "'") {
+                            $value .= "'";
+                            $i++;
+                            continue;
+                        }
+                        break;
+                    }
+                    $value .= $sql[$i];
+                }
+                $current .= '?';
+                $params[] = $value;
+                continue;
+            }
+
+            if ($char === '"' || $char === "\x60") {
+                $current .= $char;
+                for ($i++; $i < $length; $i++) {
+                    $current .= $sql[$i];
+                    if ($mysql && $sql[$i] === '\\' && $i + 1 < $length) {
+                        $i++;
+                        $current .= $sql[$i];
+                        continue;
+                    }
+                    if ($sql[$i] === $char) {
+                        if ($i + 1 < $length && $sql[$i + 1] === $char) {
+                            $i++;
+                            $current .= $char;
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            // A dollar quote opens only where an identifier does not run on ($1 and a$b$c are not one).
+            if (
+                $postgres && $char === '$'
+                && ($current === '' || !preg_match('/[A-Za-z0-9_$]/', substr($current, -1)))
+                && preg_match('/\G\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$/', $sql, $tag, 0, $i)
+            ) {
+                $end = strpos($sql, $tag[0], $i + strlen($tag[0]));
+                $stop = $end === false ? $length : $end + strlen($tag[0]);
+                $current .= substr($sql, $i, $stop - $i);
+                $i = $stop - 1;
+                continue;
+            }
+
+            if ($char === ';') {
+                if (trim($current) !== '') {
+                    $statements[] = [trim($current), $params];
+                }
+                $current = '';
+                $params = [];
+                continue;
+            }
+            $current .= $char;
+        }
+        if (trim($current) !== '') {
+            $statements[] = [trim($current), $params];
+        }
+
+        return $statements;
+    }
+
+    /**
+     * The character a MySQL backslash escape inside a single-quoted literal stands for.
+     *
+     * @param string $char The character after the backslash.
+     * @return string What the literal holds; `\%` and `\_` keep their backslash, as MySQL does.
+     */
+    private static function unescape_mysql(string $char): string {
+        return match ($char) {
+            'n' => "\n",
+            't' => "\t",
+            'r' => "\r",
+            '0' => "\0",
+            '%', '_' => '\\' . $char,
+            default => $char,
+        };
     }
 
     /**
@@ -445,15 +650,11 @@ abstract class clean {
 
     /**
      * Log where, when and by whom this wash runs, and store it in the lastwash setting of local_datacleaner.
+     *
+     * A dry run and a refused run print the same lines and write nothing.
      */
     public static function debug_info() {
         global $CFG, $USER;
-
-        // Separate each run in the log file.
-        if (!file_exists("{$CFG->dataroot}/datacleaner")) {
-            mkdir("{$CFG->dataroot}/datacleaner");
-        }
-        file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", str_repeat('=', 80) . "\n", FILE_APPEND);
 
         $context = "Time: " . \userdate(time()) . "\n";
         $context .= "TZ:   " . $CFG->timezone . "\n";
@@ -462,8 +663,18 @@ abstract class clean {
         $context .= "\$CFG->dbhost: " . $CFG->dbhost . "\n";
         $context .= "\$CFG->dbuser: " . $CFG->dbuser . "\n";
         $context .= "\$CFG->dataroot: " . $CFG->dataroot . "\n";
-        $context .= "\$CFG->wwwroot: " . $CFG->wwwroot . "\n";
-        $context .= "\$CFG->original_wwwroot: " . $CFG->original_wwwroot . " (" . base64_decode($CFG->original_wwwroot) . ")\n";
+        $context .= "\$CFG->wwwroot: " . lib::redact_url($CFG->wwwroot) . "\n";
+        $context .= "Production URL: " . lib::redact_url(lib::get_original_wwwroot() ?? 'none') .
+            (lib::is_original_wwwroot_pinned() ? " (config.php)" : '') . "\n";
+
+        if (self::is_dryrun() || self::$refused) {
+            debugging($context, DEBUG_DEVELOPER);
+            return;
+        }
+
+        // Separate each run in the log file.
+        self::make_log_directory();
+        file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", str_repeat('=', 80) . "\n", FILE_APPEND);
 
         self::log($context);
 
@@ -471,8 +682,22 @@ abstract class clean {
     }
 
     /**
+     * Create $CFG->dataroot/datacleaner, the directory of clean.log, when it is missing.
+     */
+    protected static function make_log_directory(): void {
+        global $CFG;
+        $directory = "{$CFG->dataroot}/datacleaner";
+        if (!file_exists($directory)) {
+            mkdir($directory, $CFG->directorypermissions, true);
+        }
+    }
+
+    /**
      * Log a message as developer debugging, to $CFG->dataroot/datacleaner/clean.log with a timestamp
      * on every line, and to the config changes log (first 100 characters).
+     *
+     * A dry run and a run refused by the safety rule only raise the debugging message: they write no file and
+     * no config log row.
      *
      * @param string $string
      */
@@ -481,16 +706,17 @@ abstract class clean {
 
         debugging($string, DEBUG_DEVELOPER);
 
+        if (self::is_dryrun() || self::$refused) {
+            return;
+        }
+
         $time = microtime(true);
         $when = userdate($time, '%H:%M:%S' . substr(round($time - (int)$time, 3), 1));
 
         // Prefix every non-empty line with the timestamp.
         $stamped = preg_replace('/^(?=.)/m', $when . ' ', $string);
 
-        if (!file_exists("{$CFG->dataroot}/datacleaner")) {
-            mkdir("{$CFG->dataroot}/datacleaner");
-        }
-
+        self::make_log_directory();
         file_put_contents("{$CFG->dataroot}/datacleaner/clean.log", $stamped, FILE_APPEND);
 
         // The config changes report shows it on the washed site itself.
@@ -500,15 +726,67 @@ abstract class clean {
     /**
      * Run a data wash for the given plugins, in the order given.
      *
-     * Cleaners with a sortorder below 200 form the pre-wash, the others the post-wash. The cascade
+     * Every door (cli/clean.php, the environment matrix CLI, the post-wash task) comes through here, so the
+     * safety rule is applied here as well as by the door: an unsafe site throws before anything is written,
+     * and a dry run on an unsafe site only lists the cleaners. A real wash holds a core lock for its whole
+     * length, so a CLI wash and the post-wash task on another node never overlap.
+     *
+     * Cleaners below {@see POSTWASH_SORTORDER} form the pre-wash, the others the post-wash. The cascade
      * delete foreign keys are added once, before the first cleaner that needs them.
      *
      * @param array $plugins The plugins to run.
      * @param mixed $options The options to pass to the plugins; this method also reads 'filter' (run only
-     *                       the cleaner of that name), 'run-pre-wash' and 'run-post-wash'.
+     *                       the cleaner of that name), 'run-pre-wash', 'run-post-wash', 'dryrun' and 'force'
+     *                       (skip the check of the stored production URL, {@see lib::get_unsafe_reasons()}).
      * @return void
+     * @throws \moodle_exception error:unsafetowash on an unsafe site, error:washrunning while another wash runs.
      */
     public static function run_wash(array $plugins, mixed $options) {
+        // Every option a cleaner reads gets a value, so one left by an earlier call in this process
+        // (the options are static) cannot carry over.
+        $options = (array) $options + ['dryrun' => false, 'verbose' => false, 'reset' => false, 'force' => false];
+        self::set_options($options);
+        $dryrun = !empty($options['dryrun']);
+
+        $reasons = lib::get_unsafe_reasons(!empty($options['force']));
+        self::set_refused(!empty($reasons));
+        if ($reasons && !$dryrun) {
+            throw new \moodle_exception('error:unsafetowash', 'local_datacleaner', '', null, implode("\n", $reasons));
+        }
+
+        // A dry run writes nothing, so it needs no lock and cannot hold one up.
+        $lock = null;
+        if (!$dryrun) {
+            $factory = \core\lock\lock_config::get_lock_factory('local_datacleaner');
+            $lock = $factory->get_lock(self::WASH_LOCK, 0, self::WASH_LOCK_LIFETIME);
+            if (!$lock) {
+                throw new \moodle_exception('error:washrunning', 'local_datacleaner');
+            }
+        }
+
+        try {
+            self::run_cleaners($plugins, $options, !empty($reasons));
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+
+        // After a post-wash, enable the postwash scheduled task so it repeats at its scheduled time.
+        if (!$dryrun && !empty($options['run-post-wash']) && get_config('local_datacleaner', 'enable_postwash')) {
+            $scheduledtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
+            $scheduledtask->enable();
+        }
+    }
+
+    /**
+     * Run each selected cleaner, or only name it when $listonly is set.
+     *
+     * @param array $plugins The plugins to run.
+     * @param array $options The wash options, see {@see run_wash()}.
+     * @param bool $listonly Print the cleaners that would run without running any (a dry run on an unsafe site).
+     */
+    private static function run_cleaners(array $plugins, array $options, bool $listonly): void {
         $filter = $options['filter'] ?? false;
         $cascade = null;
 
@@ -519,18 +797,23 @@ abstract class clean {
                 continue;
             }
 
-            if (!empty($options['run-pre-wash']) && $plugin->sortorder >= 200) {
+            if (!empty($options['run-pre-wash']) && $plugin->sortorder >= self::POSTWASH_SORTORDER) {
                 self::log("NOTICE: Pre washing only. Skipping {$plugin->name} ({$plugin->sortorder}) cleaner.\n");
                 continue;
             }
 
-            if (!empty($options['run-post-wash']) && $plugin->sortorder < 200) {
+            if (!empty($options['run-post-wash']) && $plugin->sortorder < self::POSTWASH_SORTORDER) {
                 self::log("NOTICE: Post washing only. Skipping {$plugin->name} ({$plugin->sortorder}) cleaner.\n");
                 continue;
             }
 
             if (!class_exists($classname)) {
                 self::log("ERROR: Unable to locate local/datacleaner/cleaner/{$plugin->name}/classes/clean.php class. Skipping.\n");
+                continue;
+            }
+
+            if ($listonly) {
+                mtrace("  [{$plugin->sortorder}] {$plugin->name}: would run once the safety checks pass.");
                 continue;
             }
 
@@ -550,12 +833,6 @@ abstract class clean {
             }
 
             $class->execute();
-        }
-
-        // After a post-wash, enable the postwash scheduled task so it repeats at its scheduled time.
-        if (!empty($options['run-post-wash']) && get_config('local_datacleaner', 'enable_postwash')) {
-            $scheduledtask = \core\task\manager::get_scheduled_task('local_datacleaner\task\postwash');
-            $scheduledtask->enable();
         }
     }
 }

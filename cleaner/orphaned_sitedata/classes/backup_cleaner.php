@@ -73,6 +73,24 @@ class backup_cleaner {
         $results = $DB->get_recordset_sql($sql);
         $filestorage = get_file_storage();
 
+        try {
+            $this->delete_backup_records($results, $filestorage, $countdown);
+        } finally {
+            $results->close();
+        }
+    }
+
+    /**
+     * Delete, or only list in a dry run, each backup file of the recordset.
+     *
+     * A record whose stored file cannot be loaded is reported and skipped, so one inconsistent row does not
+     * stop the wash.
+     *
+     * @param \moodle_recordset $results The backup file records.
+     * @param \file_storage $filestorage The file storage.
+     * @param int $countdown Number of files left, printed with each file in verbose mode.
+     */
+    private function delete_backup_records(\moodle_recordset $results, \file_storage $filestorage, int $countdown): void {
         foreach ($results as $file) {
             clean::debug(
                 sprintf(
@@ -96,7 +114,8 @@ class backup_cleaner {
             );
 
             if (!$fileref) {
-                cli_error('Cannot find and delete: ' . $fileref);
+                clean::println(get_string('backupfilemissing', 'cleaner_orphaned_sitedata', $file->id));
+                continue;
             }
 
             if (!$this->dryrun) {

@@ -78,27 +78,27 @@ class clean extends \local_datacleaner\clean {
 
         if (self::$options['dryrun']) {
             // Printed regardless of the verbose option.
-            printf("\n\r " . get_string('wouldtruncatetables', 'cleaner_core', count($tablelist)) . "\n");
+            printf("%s\n", get_string('wouldtruncatetables', 'cleaner_core', count($tablelist)));
             foreach ($tablelist as $table) {
                 printf("\r   - %s\n", $table);
             }
 
             if ($deletemucfile) {
                 // There's only one file here.
-                printf("\n\r " . get_string('woulddeletemuc', 'cleaner_core') . "\n");
+                printf("%s\n", get_string('woulddeletemuc', 'cleaner_core'));
             }
         } else {
             // Printed regardless of the verbose option.
-            printf("\n\r " . get_string('willtruncatetables', 'cleaner_core', count($tablelist)) . "\n");
+            printf("%s\n", get_string('willtruncatetables', 'cleaner_core', count($tablelist)));
             foreach ($tablelist as $table) {
                 printf("\r   - %s\n", $table);
                 $DB->delete_records($table);
             }
 
             if ($deletemucfile) {
-                printf("\n\r " . get_string('willdeletemuc', 'cleaner_core') . "\n");
+                printf("%s\n", get_string('willdeletemuc', 'cleaner_core'));
                 if (!remove_dir($mucdirectory, true)) {
-                    printf("\r " . get_string('errordeletingdir', 'local_datacleaner', $mucdirectory) . "\n");
+                    printf("%s\n", get_string('errordeletingdir', 'local_datacleaner', $mucdirectory));
                 }
             }
         }

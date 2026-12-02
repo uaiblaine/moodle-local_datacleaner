@@ -81,7 +81,7 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Append the configured suffix to user email addresses that do not already contain it.
+     * Append the configured suffix to user email addresses that do not already end with it.
      *
      * Addresses matching the emailsuffixignore regular expression (written without delimiters) keep their value.
      *
@@ -101,9 +101,11 @@ class clean extends \local_datacleaner\clean {
             return false;
         }
 
+        // An address already ending with the suffix, compared as a literal (a dot or a % in the suffix is
+        // not a pattern), keeps its value; one that only contains it elsewhere gets the suffix.
         $query  = "UPDATE {user} SET email = " . $DB->sql_concat_join("''", ['email', ':suffix']);
-        $query .= " WHERE email " . $DB->sql_regex(false) . " :suffixmatch";
-        $params = ['suffix' => $suffix, 'suffixmatch' => $suffix];
+        $query .= " WHERE " . $DB->sql_like('email', ':suffixmatch', false, false, true);
+        $params = ['suffix' => $suffix, 'suffixmatch' => '%' . $DB->sql_like_escape($suffix)];
 
         if (!empty($emailsuffixignore)) {
             $query .= " AND email " . $DB->sql_regex(false) . " :suffixignore";

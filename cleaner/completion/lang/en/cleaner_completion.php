@@ -23,7 +23,13 @@
  */
 
 $string['categories'] = 'Categories';
-$string['categories_desc'] = 'Delete completion data for the courses in the selected categories only. If not selected all categories will be processed.';
+$string['categories_desc'] = 'The course categories whose courses have their completion data deleted.
+
+- With categories selected, the courses in those categories are cleaned, except the courses listed in "Courses to skip".
+- With no category selected and "Courses to skip" filled in, every course except those listed is cleaned.
+- With no category selected and "Courses to skip" empty, nothing is cleaned.
+
+**Example**: select "Archive 2024" to delete the completion data of that category\'s courses only.';
 $string['category'] = 'Category';
 $string['coursename'] = 'Full name of course to keep completion';
 $string['courses'] = 'Courses to skip';

@@ -38,7 +38,7 @@ class cleaner extends base {
     /**
      * Get every installed cleaner, enabled or not, sorted by the sortorder its version.php declares.
      *
-     * Cleaners with a sortorder of 200 or more run in the post-wash, see {@see \local_datacleaner\clean::run_wash()}.
+     * Cleaners at or above {@see \local_datacleaner\clean::POSTWASH_SORTORDER} run in the post-wash.
      *
      * @return array Plugins, sorted by sortorder
      */

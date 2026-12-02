@@ -52,7 +52,10 @@ definition, and none runs on the session model.
 ```sh
 mdl ci moodle-local_datacleaner --branch MOODLE_503_STABLE   # one full leg
 mdl ci moodle-local_datacleaner --matrix                     # tier-3 gate; at home one leg per host
-mdl phpunit m503 local_datacleaner                           # root tests; subplugin tests: local/datacleaner/cleaner/<name>/tests
+mdl phpunit m503 local_datacleaner                           # root tests only; each subplugin: mdl phpunit m503 cleaner_<name>
+# mdl ci / GitHub CI read the tracked phpunit.xml, whose one suite covers tests/ and every cleaner/*/tests;
+# a new subplugin with tests needs its directory added there. Never run util.php --buildcomponentconfigs
+# on a stack: it overwrites that file.
 mdl grunt m503 local/datacleaner/cleaner/environment_matrix  # needs MDL_GRUNT_SRC=<repo>/cleaner/environment_matrix
 ```
 
@@ -84,18 +87,27 @@ FORK.md                       branch model, sync procedure, patch ledger
   post-wash task ships disabled, so the plugin is installed on m503, m503b and the mini cluster but
   inert. **Never set that flag on a shared stack**, never pass `--force` outside a throwaway database,
   and test the cleaners through PHPUnit (the tests build the classes directly).
-- **Three safeguards** (`cli/lib.php` `safety_checks()`): a saved production URL
-  (`$CFG->original_wwwroot`, base64), `$CFG->wwwroot` different from it, and the flag set in
-  `config.php` (read from `$CFG->config_php_settings`, so a database value does not count). The post-wash
-  task throws when they fail. `--force` skips all three. Any change near them is a security change:
-  load `secure-by-design` first.
+- **Safeguards: one rule, `lib::get_unsafe_reasons()`**, applied by every door and again inside
+  `clean::run_wash()`: a valid production URL (pinned in `config.php` as
+  `$CFG->local_datacleaner_original_wwwroot`, else `$CFG->original_wwwroot` decoded strictly), `$CFG->wwwroot`
+  not that URL nor `local_envbar`'s, and the flag set in `config.php` (read from `$CFG->config_php_settings`).
+  `--force` skips only the stored-URL check (a pin never hides a stored URL equal to this site). Sites are
+  compared by host and port only (`lib::same_site()`): a copy must live on another host. A refused run writes
+  no log, config log row or `lastwash`. Writes of the stored URL go through `lib::set_original_wwwroot()`;
+  `index.php` records it only from a POST button.
+  `tests/every_entry_script_test.php` lists the doors. Any change near them is a security change: load
+  `secure-by-design` first.
+- **`local_envbar` only through `\core\di::get(local\envbar::class)`**: tests replace it with
+  `tests/fixtures/fake_envbar.php`; a direct `envbarlib` call fatals on a site without it.
 - **`db/subplugins.php` must not exist**: 5.3 throws a coding exception when it exists without the JSON
   file, and the JSON is the only declaration.
 - **Lang ids**: description strings are `<key>_desc` (fleet rule); `lang/en` and `lang/pt_br` stay
   sorted and in lockstep in the root and in each of the 19 subplugins. `lang/pt_br` and
   `cleaner/*/lang/pt_br` are export-ignored.
 - **Matrix values are secrets.** `cleaner_environment_matrixd.value` holds settings copied from
-  production; redaction applies on the production site only. Never log or export them.
+  production; page redaction applies on the production site only (an editable field must not post the
+  mask back). Never log or export them: the wash prints `local\secrets::MASK` instead, and deletes the
+  other environments' rows unless `keepotherenvironments` is on.
 - **Cluster-first**: the wash writes under `$CFG->dataroot`; the flag is per node; the post-wash task
   may run on a fresh cron container, so it re-runs the safety checks every time.
 - **Upstream attribution**: keep upstream `@author` and `@copyright` lines in upstream files; new files

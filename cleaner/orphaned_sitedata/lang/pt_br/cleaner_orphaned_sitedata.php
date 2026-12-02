@@ -22,15 +22,15 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['backupfilemissing'] = 'O registro de arquivo de backup {$a} não tem arquivo armazenado para excluir; ignorado.';
 $string['deletebackups'] = 'Excluir backups';
 $string['deletebackups_desc'] = 'Exclui todos os backups (órfãos ou não) dos dados do site e da tabela de arquivos.';
 $string['deletecachedfiles'] = 'Excluir arquivos em cache';
 $string['deletecachedfiles_desc'] = 'Exclui todos os arquivos em cache.';
 $string['deleteorphanedfiles'] = 'Excluir arquivos órfãos';
-$string['deleteorphanedfiles_desc'] = 'Exclui todos os arquivos órfãos dos dados do site que não são mais referenciados no banco de dados.';
+$string['deleteorphanedfiles_desc'] = 'Exclui os arquivos do repositório de arquivos ($CFG->filedir) que nenhum registro de arquivo do banco referencia. O destino dos backups automáticos não é varrido.';
 $string['deletetmpfiles'] = 'Excluir arquivos temporários';
 $string['deletetmpfiles_desc'] = 'Exclui todos os arquivos temporários.';
-$string['errordeletingfile'] = "ERRO\n\n*** Não foi possível excluir: {\$a}\n\n";
 $string['pluginname'] = 'Limpeza de dados órfãos do site';
 $string['privacy:metadata'] = 'O plugin de limpeza de dados órfãos do site não armazena nenhum dado pessoal.';
 $string['willdeletebackups'] = 'Excluirá {$a} arquivo(s) de backup.';

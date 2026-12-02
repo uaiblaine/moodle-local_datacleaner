@@ -77,4 +77,20 @@ final class custom_test extends advanced_testcase {
             $cleaner->execute();
         }
     }
+
+    /**
+     * A semicolon inside a quoted literal belongs to the literal, and statements split on the others.
+     */
+    public function test_semicolon_inside_a_literal(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+        set_config('unittestsqlsplit', 'before');
+
+        $sql = "UPDATE {config} SET value = 'a;b' WHERE name = 'unittestsqlsplit';\r\nSELECT 1";
+        set_config('sql', $sql, 'cleaner_custom_sql_pre');
+        $cleaner = new \cleaner_custom_sql_pre\clean(['run-pre-wash' => true, 'dryrun' => false, 'verbose' => false]);
+        $cleaner->execute();
+
+        $this->assertSame('a;b', $DB->get_field('config', 'value', ['name' => 'unittestsqlsplit']));
+    }
 }

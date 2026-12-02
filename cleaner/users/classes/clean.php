@@ -18,10 +18,6 @@ namespace cleaner_users;
 
 use local_datacleaner\table_scrambler;
 
-defined('MOODLE_INTERNAL') || die();
-
-require(__DIR__ . '/../../../classes/table_scrambler.php');
-
 /**
  * Data cleaner class for users.
  *
@@ -41,6 +37,9 @@ class clean extends \local_datacleaner\clean {
      * @var string
      */
     const USERNAME_PREFIX = 'user_';
+
+    /** @var int Ids per query when a list of user ids becomes bound parameters (PostgreSQL allows 65535 per statement). */
+    const ID_CHUNK = 10000;
 
     /**
      * A SQL string with the comma-separated IDs of the users to update.
@@ -70,7 +69,7 @@ class clean extends \local_datacleaner\clean {
         }
 
         self::set_fixed_fields();
-        self::delete_pictures();
+        static::delete_pictures();
         self::replace_usernames();
         self::scramble_fields();
     }
@@ -114,13 +113,65 @@ class clean extends \local_datacleaner\clean {
         $interimname = $DB->sql_concat('?', 'id');
         $DB->execute("UPDATE {user} SET username = $interimname WHERE $where", ['datacleaner_' . random_string(20) . '_']);
 
+        // A retained user may already hold a target username (user_<id of a cleaned user>): that cleaned user
+        // gets the first free user_<id>_<n> instead, so the unique index on username never fails.
+        $clashes = self::get_username_clashes();
         $sql = <<<SQL
 UPDATE {user}
 SET username = CONCAT('{$prefix}', id)
 WHERE $where
 SQL;
-        $DB->execute($sql);
+        $params = [];
+        if ($clashes) {
+            [$notin, $params] = $DB->get_in_or_equal(array_keys($clashes), SQL_PARAMS_QM, 'param', false);
+            $sql .= " AND id $notin";
+        }
+        $DB->execute($sql, $params);
+
+        foreach ($clashes as $id => $mnethostid) {
+            $n = 1;
+            do {
+                $username = $prefix . $id . '_' . $n++;
+            } while ($DB->record_exists('user', ['username' => $username, 'mnethostid' => $mnethostid]));
+            $DB->set_field('user', 'username', $username, ['id' => $id]);
+        }
         $transaction->allow_commit();
+    }
+
+    /**
+     * The cleaned users whose target username a retained user already holds on the same host.
+     *
+     * Called once every cleaned user has an interim username, so only retained users can hold a username
+     * starting with the prefix.
+     *
+     * @return array Mnet host id keyed by cleaned user id.
+     */
+    private static function get_username_clashes(): array {
+        global $DB;
+
+        $cleaned = array_flip(array_map('intval', explode(',', self::$idstoupdate)));
+        $like = $DB->sql_like('username', ':prefix');
+        $holders = $DB->get_records_select(
+            'user',
+            $like,
+            ['prefix' => $DB->sql_like_escape(self::USERNAME_PREFIX) . '%'],
+            '',
+            'id, username, mnethostid'
+        );
+
+        $clashes = [];
+        foreach ($holders as $holder) {
+            $suffix = substr($holder->username, strlen(self::USERNAME_PREFIX));
+            if (!ctype_digit($suffix) || !isset($cleaned[(int) $suffix])) {
+                continue;
+            }
+            $target = (int) $suffix;
+            $targethost = $DB->get_field('user', 'mnethostid', ['id' => $target]);
+            if ((int) $targethost === (int) $holder->mnethostid) {
+                $clashes[$target] = (int) $targethost;
+            }
+        }
+        return $clashes;
     }
 
     /**
@@ -180,25 +231,25 @@ SQL;
     /**
      * Delete the stored profile pictures, as resetting the picture field does not remove the files.
      */
-    private static function delete_pictures() {
+    protected static function delete_pictures() {
         global $DB;
 
         echo "Deleting profile pictures...\n";
 
-        [$insql, $params] = $DB->get_in_or_equal(explode(',', self::$idstoupdate));
-        $sql = "SELECT DISTINCT f.contextid
-                  FROM {files} f
-                  JOIN {context} c ON c.id = f.contextid
-                 WHERE c.instanceid $insql
-                   AND c.contextlevel = ?
-                   AND f.component = ?
-                   AND f.filearea = ?";
-        $params = array_merge($params, [CONTEXT_USER, 'user', 'icon']);
-        $contextids = $DB->get_fieldset_sql($sql, $params);
-
         $fs = get_file_storage();
-        foreach ($contextids as $contextid) {
-            $fs->delete_area_files($contextid, 'user', 'icon');
+        foreach (array_chunk(explode(',', self::$idstoupdate), static::ID_CHUNK) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk);
+            $sql = "SELECT DISTINCT f.contextid
+                      FROM {files} f
+                      JOIN {context} c ON c.id = f.contextid
+                     WHERE c.instanceid $insql
+                       AND c.contextlevel = ?
+                       AND f.component = ?
+                       AND f.filearea = ?";
+            $params = array_merge($params, [CONTEXT_USER, 'user', 'icon']);
+            foreach ($DB->get_fieldset_sql($sql, $params) as $contextid) {
+                $fs->delete_area_files($contextid, 'user', 'icon');
+            }
         }
     }
 }

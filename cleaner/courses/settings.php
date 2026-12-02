@@ -81,11 +81,8 @@ $table->head = [
 
 $config = get_config('cleaner_courses');
 
-if (isset($config->courses)) {
-    $shortnames = explode("\n", $config->courses);
-} else {
-    $shortnames = [];
-}
+// One shortname per line, whatever the line ending; the same split as the cleaner's.
+$shortnames = \local_datacleaner\lib::split_list($config->courses ?? '');
 
 $params = [];
 $placeholders = [];

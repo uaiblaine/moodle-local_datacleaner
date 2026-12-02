@@ -74,20 +74,25 @@ class clean extends \local_datacleaner\clean {
     private static function set_newsiteurl() {
         global $CFG;
 
-        if (class_exists('\local_envbar\local\envbarlib')) {
-            if (empty(self::$config->origsiteurl)) {
-                self::$config->origsiteurl = \local_envbar\local\envbarlib::getprodwwwroot();
-            }
-            if (empty(self::$config->newsiteurl)) {
-                self::$config->newsiteurl = $CFG->wwwroot;
-            }
-            return;
+        if (empty(self::$config->origsiteurl)) {
+            self::$config->origsiteurl = (string) \local_datacleaner\lib::get_envbar_prod_wwwroot();
         }
-
         if (empty(self::$config->newsiteurl)) {
             self::$config->newsiteurl = $CFG->wwwroot;
         }
     }
+
+    /**
+     * The settings holding a production URL that the wash reads to refuse itself: [table, plugin or null, name].
+     *
+     * Replacing the production URL in them would turn the safeguard into the copy's own URL, so the
+     * replacement never keeps a change to them, whatever the 'cleanconfig' option says.
+     */
+    const PROTECTED_SETTINGS = [
+        ['config', null, 'original_wwwroot'],
+        ['config_plugins', 'local_datacleaner', 'original_wwwroot'],
+        ['config_plugins', 'local_envbar', 'prodwwwroot'],
+    ];
 
     /**
      * Returns a list of tables to replace in.
@@ -125,7 +130,7 @@ class clean extends \local_datacleaner\clean {
     private static function get_skiptables($config) {
         $skiptables = [];
         if (isset($config->skiptables)) {
-            $skiptables = array_map('trim', explode(",", $config->skiptables));
+            $skiptables = \local_datacleaner\lib::split_list($config->skiptables, true);
         }
 
         if (self::$config->cleanconfig) {
@@ -140,6 +145,19 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
+     * Is the column a character or text column, by Moodle's portable meta type (C: char/varchar, X: text)?
+     *
+     * The native type names differ per database family (MySQL and MariaDB report a TEXT column as longtext,
+     * PostgreSQL as text), so they are never compared.
+     *
+     * @param \database_column_info $column The column, from $DB->get_columns().
+     * @return bool
+     */
+    public static function is_text_column(\database_column_info $column): bool {
+        return $column->meta_type === 'C' || $column->meta_type === 'X';
+    }
+
+    /**
      * Replaces origsiteurl with newsiteurl in the selected columns of every table in $tables.
      *
      * Adapted from core {@see db_replace()}, but the tables and columns come from this cleaner's
@@ -149,9 +167,15 @@ class clean extends \local_datacleaner\clean {
         global $DB;
 
         $verbose = (bool)self::$options['verbose'];
-        // Turn off time limits; core_php_time_limit does not exist before Moodle 2.7.
-        if (class_exists('core_php_time_limit')) {
-            \core_php_time_limit::raise();
+        \core_php_time_limit::raise();
+
+        // Remember the production URL settings, to put them back after the replacement.
+        $protected = [];
+        foreach (self::PROTECTED_SETTINGS as [$table, $plugin, $name]) {
+            $conditions = $plugin === null ? ['name' => $name] : ['plugin' => $plugin, 'name' => $name];
+            foreach ($DB->get_records($table, $conditions) as $record) {
+                $protected[] = [$table, $record->id, $record->value];
+            }
         }
 
         $replacing = [];
@@ -168,9 +192,10 @@ class clean extends \local_datacleaner\clean {
                         }
                     }
 
-                    // Clean all columns of type 'text' or 'varchar'.
+                    // Clean all text and character columns, by Moodle's portable type: the native type name
+                    // differs per database (MySQL and MariaDB report TEXT columns as longtext).
                     if (self::$config->cleantext) {
-                        if ($column->type === "text" || $column->type === "varchar") {
+                        if (self::is_text_column($column)) {
                             $replacing[$table][$column->name] = $column;
                         }
                     }
@@ -205,34 +230,40 @@ class clean extends \local_datacleaner\clean {
             }
         }
 
-        self::new_task(count($replacing));
-        foreach ($replacing as $table => $columns) {
-            foreach ($columns as $column) {
-                // Only text-like columns can contain URLs.
-                if ($column->type !== 'text' && $column->type !== 'varchar' && $column->type !== 'longtext') {
-                    continue;
-                }
-                // Skip varchar columns shorter than the longer URL: they cannot hold the original,
-                // or the replacement would not fit.
-                if ($column->type === 'varchar' && $column->max_length < $minlen) {
-                    continue;
-                }
-                $count = $DB->count_records_select(
-                    $table,
-                    $DB->sql_like($column->name, ':search', false),
-                    ['search' => '%' . $DB->sql_like_escape(self::$config->origsiteurl) . '%']
-                );
-                $label = str_pad("{$table}::{$column->name}", $maxwidth);
-                if ($count > 0) {
-                    if ($verbose) {
-                        mtrace("  {$label} — {$count} row(s)");
+        try {
+            self::new_task(count($replacing));
+            foreach ($replacing as $table => $columns) {
+                foreach ($columns as $column) {
+                    // Only text-like columns can contain URLs.
+                    if (!self::is_text_column($column)) {
+                        continue;
                     }
-                    $DB->replace_all_text($table, $column, self::$config->origsiteurl, self::$config->newsiteurl);
-                } else if ($verbose) {
-                    mtrace("  {$label} — 0 rows, skipping");
+                    // Skip character columns shorter than the longer URL: they cannot hold the original,
+                    // or the replacement would not fit.
+                    if ($column->meta_type === 'C' && $column->max_length < $minlen) {
+                        continue;
+                    }
+                    $count = $DB->count_records_select(
+                        $table,
+                        $DB->sql_like($column->name, ':search', false),
+                        ['search' => '%' . $DB->sql_like_escape(self::$config->origsiteurl) . '%']
+                    );
+                    $label = str_pad("{$table}::{$column->name}", $maxwidth);
+                    if ($count > 0) {
+                        if ($verbose) {
+                            mtrace("  {$label} — {$count} row(s)");
+                        }
+                        $DB->replace_all_text($table, $column, self::$config->origsiteurl, self::$config->newsiteurl);
+                    } else if ($verbose) {
+                        mtrace("  {$label} — 0 rows, skipping");
+                    }
                 }
+                self::next_step();
             }
-            self::next_step();
+        } finally {
+            foreach ($protected as [$table, $id, $value]) {
+                $DB->set_field($table, 'value', $value, ['id' => $id]);
+            }
         }
 
         // Delete modinfo caches.

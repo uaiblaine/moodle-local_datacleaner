@@ -239,17 +239,32 @@ final class matrix_test extends advanced_testcase {
     }
 
     /**
-     * The data cleaner and Environment bar production URLs must be set and equal.
+     * Stand for an installed Environment bar.
+     *
+     * @param string|null $prodwwwroot Its production URL.
+     * @param array $records Its environments.
+     */
+    private function set_envbar(?string $prodwwwroot, array $records = []): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/local/datacleaner/tests/fixtures/fake_envbar.php');
+        \core\di::set(\local_datacleaner\local\envbar::class, new \local_datacleaner\fake_envbar($prodwwwroot, $records));
+    }
+
+    /**
+     * The data cleaner and Environment bar production URLs must be set and equal; without local_envbar the
+     * warning says so instead of failing.
      */
     public function test_get_production_config_warning(): void {
-        if (!matrix::environmentbar_exists()) {
-            $this->markTestSkipped('local_envbar is not installed.');
-        }
-
-        \local_envbar\local\envbarlib::setprodwwwroot(self::PROD_URL);
-
-        // Consistent.
+        // No Environment bar installed.
         set_config('original_wwwroot', base64_encode(self::PROD_URL));
+        $this->assertFalse(matrix::environmentbar_exists());
+        $this->assertEquals(
+            get_string('prodconfig_noenvbarprodwwwroot', 'cleaner_environment_matrix'),
+            matrix::get_production_config_warning()
+        );
+
+        // Consistent, after normalisation.
+        $this->set_envbar(self::PROD_URL . '/');
         $this->assertNull(matrix::get_production_config_warning());
 
         // Mismatched.
@@ -265,13 +280,261 @@ final class matrix_test extends advanced_testcase {
             get_string('prodconfig_nooriginalwwwroot', 'cleaner_environment_matrix'),
             matrix::get_production_config_warning()
         );
+    }
 
-        // Environment bar URL not set.
-        set_config('original_wwwroot', base64_encode(self::PROD_URL));
-        unset_config('prodwwwroot', 'local_envbar');
+    /**
+     * Without local_envbar there are no environments and no fatal error.
+     */
+    public function test_get_environments_without_envbar(): void {
+        $this->assertSame([], matrix::get_environments());
+        $this->assertFalse(matrix::refresh_environments());
+    }
+
+    /**
+     * Reading the environments writes nothing; refresh_environments() writes the rows.
+     */
+    public function test_get_environments_does_not_write(): void {
+        global $DB;
+        $this->set_envbar(self::PROD_URL, [(object) ['showtext' => 'Staging', 'matchpattern' => 'https://staging.example.com']]);
+
+        $this->assertSame([], matrix::get_environments());
+        $this->assertSame(0, $DB->count_records('cleaner_environment_matrix'));
+        $this->assertTrue(matrix::environments_need_refresh());
+
+        // Control: the refresh writes the row, which the next read lists.
+        matrix::refresh_environments();
+        $this->assertSame(1, $DB->count_records('cleaner_environment_matrix'));
+        $this->assertCount(1, matrix::get_environments());
+        $this->assertFalse(matrix::environments_need_refresh());
+    }
+
+    /**
+     * On production a value shaped like a secret is redacted whatever the setting is called.
+     */
+    public function test_redacts_secret_shaped_values_on_production(): void {
+        $token = 'Ab12Cd34Ef56Gh78Ij90Kl12';
+
+        $this->set_production(true);
+        $this->assertEquals(matrix::REDACTED, matrix::redact_value($token, self::CORE_NON_SECRET, 'core'));
+        $this->assertEquals('https://ldap.example.com', matrix::redact_value('https://ldap.example.com', 'host_url', 'core'));
         $this->assertEquals(
-            get_string('prodconfig_noenvbarprodwwwroot', 'cleaner_environment_matrix'),
-            matrix::get_production_config_warning()
+            matrix::REDACTED,
+            matrix::redact_value('ldaps://admin:pw@ldap.example.com', self::CORE_NON_SECRET, 'core')
         );
+
+        // Control: elsewhere the value stays editable.
+        $this->set_production(false);
+        $this->assertEquals($token, matrix::redact_value($token, self::CORE_NON_SECRET, 'core'));
+    }
+
+    /**
+     * Run the matrix cleaner on this site and return what it printed.
+     *
+     * @param array $options Cleaner options.
+     * @return string
+     */
+    private function run_cleaner(array $options): string {
+        new clean($options + ['dryrun' => false, 'verbose' => true, 'reset' => false]);
+        ob_start();
+        try {
+            clean::execute();
+        } finally {
+            $output = ob_get_clean();
+        }
+        return $output;
+    }
+
+    /**
+     * Save a value for this site's environment and for another one; return this site's environment id.
+     *
+     * @param string $value The value saved for this site.
+     * @return int
+     */
+    private function setup_environments(string $value): int {
+        global $CFG, $DB;
+        $this->set_envbar(self::PROD_URL, [
+            (object) ['showtext' => 'This copy', 'matchpattern' => $CFG->wwwroot],
+            (object) ['showtext' => 'Other', 'matchpattern' => 'https://other.example.com'],
+        ]);
+        matrix::refresh_environments();
+        // The environment column is text, so the rows are matched here rather than in SQL.
+        $ids = [];
+        foreach ($DB->get_records('cleaner_environment_matrix') as $row) {
+            $ids[$row->environment] = (int) $row->id;
+        }
+        $here = $ids['This copy'];
+        $other = $ids['Other'];
+        $DB->insert_record('cleaner_environment_matrixd', [
+            'envid' => $here, 'plugin' => self::NON_TREE_PLUGIN, 'config' => 'unittestvalue', 'value' => $value,
+        ]);
+        $DB->insert_record('cleaner_environment_matrixd', [
+            'envid' => $other, 'plugin' => self::NON_TREE_PLUGIN, 'config' => 'unittestvalue', 'value' => 'othervalue',
+        ]);
+        return $here;
+    }
+
+    /**
+     * The wash applies this site's value without printing it, even in verbose mode, and without warnings for
+     * a setting outside the admin tree or a missing reset option.
+     */
+    public function test_execute_never_prints_values(): void {
+        $this->set_production(false);
+        $this->setup_environments(self::SECRET);
+
+        $output = $this->run_cleaner([]);
+
+        $this->assertSame(self::SECRET, get_config(self::NON_TREE_PLUGIN, 'unittestvalue'));
+        $this->assertStringContainsString(self::NON_TREE_PLUGIN . '/unittestvalue', $output);
+        $this->assertStringNotContainsString(self::SECRET, $output);
+    }
+
+    /**
+     * After a wash only this site's values remain, unless the matrix keeps the others; --reset deletes them anyway.
+     */
+    public function test_execute_purges_other_environments_by_default(): void {
+        global $DB;
+        $this->set_production(false);
+        $here = $this->setup_environments('herevalue');
+
+        set_config('keepotherenvironments', 1, 'cleaner_environment_matrix');
+        $this->run_cleaner(['reset' => false]);
+        $this->assertSame(2, $DB->count_records('cleaner_environment_matrixd'));
+
+        $this->run_cleaner(['reset' => true]);
+        $this->assertSame(1, $DB->count_records('cleaner_environment_matrixd'));
+
+        $this->setup_environments('herevalue');
+        set_config('keepotherenvironments', 0, 'cleaner_environment_matrix');
+        $this->run_cleaner(['reset' => false]);
+        $this->assertSame(0, $DB->count_records_select('cleaner_environment_matrixd', 'envid <> ?', [$here]));
+        $this->assertGreaterThan(0, $DB->count_records('cleaner_environment_matrixd', ['envid' => $here]));
+    }
+
+    /**
+     * When no environment has this site's URL, every saved value is deleted (none of them is this site's).
+     */
+    public function test_execute_without_matching_environment_purges_all(): void {
+        global $DB;
+        $this->set_production(false);
+        $here = $this->setup_environments('herevalue');
+        $DB->set_field('cleaner_environment_matrix', 'wwwroot', 'https://gone.example.com', ['id' => $here]);
+        $this->set_envbar(self::PROD_URL, [
+            (object) ['showtext' => 'This copy', 'matchpattern' => 'https://gone.example.com'],
+            (object) ['showtext' => 'Other', 'matchpattern' => 'https://other.example.com'],
+        ]);
+
+        $this->run_cleaner(['reset' => false]);
+
+        $this->assertSame(0, $DB->count_records('cleaner_environment_matrixd'));
+        $this->assertFalse(get_config(self::NON_TREE_PLUGIN, 'unittestvalue'));
+    }
+
+    /**
+     * The matrix form prints plugin and setting names escaped in its row labels.
+     */
+    public function test_form_escapes_row_labels(): void {
+        $environments = [5 => (object) ['id' => 5, 'environment' => 'Copy', 'wwwroot' => 'https://copy.example.com']];
+        $configitems = [
+            'unittest<i>plug</i>' => [
+                'cfg<b>name</b>' => [
+                    5 => (object) ['plugin' => 'unittest<i>plug</i>', 'config' => 'cfg<b>name</b>', 'value' => 'v', 'envid' => 5],
+                ],
+            ],
+        ];
+        $url = new \moodle_url('/local/datacleaner/cleaner/environment_matrix/index.php');
+        $form = new \cleaner_environment_matrix\form\matrix($url, [
+            'searchitems' => [],
+            'configitems' => $configitems,
+            'environments' => $environments,
+            'search' => '',
+        ]);
+        $html = $form->render();
+
+        $this->assertStringNotContainsString('cfg<b>name</b>', $html);
+        $this->assertStringContainsString('cfg&lt;b&gt;name&lt;/b&gt;', $html);
+    }
+
+    /**
+     * The matrix page sends no header that disables the browser's protections.
+     */
+    public function test_page_sends_no_xss_protection_header(): void {
+        global $CFG;
+        $source = file_get_contents($CFG->dirroot . '/local/datacleaner/cleaner/environment_matrix/index.php');
+        $this->assertStringNotContainsString('X-XSS-Protection', $source);
+    }
+
+    /**
+     * A dry run keeps every row: it does not refresh the environments from local_envbar and does not purge.
+     */
+    public function test_dry_run_keeps_rows(): void {
+        global $CFG, $DB;
+        $this->set_production(false);
+        $this->setup_environments('herevalue');
+        $values = $DB->count_records('cleaner_environment_matrixd');
+        $environments = $DB->count_records('cleaner_environment_matrix');
+
+        // The Environment bar gains an environment the matrix has no row for.
+        $this->set_envbar(self::PROD_URL, [
+            (object) ['showtext' => 'This copy', 'matchpattern' => $CFG->wwwroot],
+            (object) ['showtext' => 'Other', 'matchpattern' => 'https://other.example.com'],
+            (object) ['showtext' => 'Newest', 'matchpattern' => 'https://newest.example.com'],
+        ]);
+
+        $this->run_cleaner(['dryrun' => true, 'reset' => true]);
+        $this->assertSame($values, $DB->count_records('cleaner_environment_matrixd'));
+        $this->assertSame($environments, $DB->count_records('cleaner_environment_matrix'));
+
+        // Control: the same run for real refreshes the rows and purges the other environments.
+        $this->run_cleaner(['dryrun' => false, 'reset' => true]);
+        $this->assertSame($environments + 1, $DB->count_records('cleaner_environment_matrix'));
+        $this->assertLessThan($values, $DB->count_records('cleaner_environment_matrixd'));
+    }
+
+    /**
+     * The Environment bar naming this site as production makes the production column appear and redacts it,
+     * whatever URL the data cleaner has stored: redaction decides on every recorded fact.
+     */
+    public function test_get_matrix_data_envbar_production(): void {
+        global $CFG;
+        $this->set_production(false);
+        $this->set_envbar($CFG->wwwroot . '/moodle');
+        $this->insert_saved_value();
+
+        $data = matrix::get_matrix_data();
+        $this->assertEquals(matrix::REDACTED, $data['core'][self::CORE_SECRET]['-1']->value);
+
+        // Control: the Environment bar naming another site shows no production column.
+        $this->set_envbar(self::PROD_URL);
+        $this->assertArrayNotHasKey('-1', matrix::get_matrix_data()['core'][self::CORE_SECRET]);
+    }
+
+    /**
+     * The warning that is printed and logged carries no user or password of the URLs.
+     */
+    public function test_production_config_warning_has_no_credentials(): void {
+        set_config('original_wwwroot', base64_encode('https://user:s3cr3tpw@other.example.com'));
+        $this->set_envbar('https://admin:t0psecret@prod.example.com');
+        $warning = matrix::get_production_config_warning();
+        $this->assertStringContainsString('other.example.com', $warning);
+        $this->assertStringNotContainsString('s3cr3tpw', $warning);
+        $this->assertStringNotContainsString('t0psecret', $warning);
+    }
+
+    /**
+     * The wash finds this site's environment by host and port, whatever scheme, path and capitals its URL has.
+     */
+    public function test_execute_matches_this_site_by_host(): void {
+        global $CFG, $DB;
+        $this->set_production(false);
+        $here = $this->setup_environments('herevalue');
+        $variant = 'http://' . strtoupper(parse_url($CFG->wwwroot, PHP_URL_HOST)) . '/elsewhere/';
+        $DB->set_field('cleaner_environment_matrix', 'wwwroot', $variant, ['id' => $here]);
+        $this->set_envbar(self::PROD_URL, [
+            (object) ['showtext' => 'This copy', 'matchpattern' => $variant],
+            (object) ['showtext' => 'Other', 'matchpattern' => 'https://other.example.com'],
+        ]);
+
+        $this->run_cleaner(['reset' => false]);
+        $this->assertSame('herevalue', get_config(self::NON_TREE_PLUGIN, 'unittestvalue'));
     }
 }

@@ -28,8 +28,8 @@ if (!$ADMIN->fulltree) {
     return;
 }
 
-if (class_exists('\local_envbar\local\envbarlib')) {
-    $prodwwwroot = \local_envbar\local\envbarlib::getprodwwwroot();
+if (\core\di::get(\local_datacleaner\local\envbar::class)->is_installed()) {
+    $prodwwwroot = \local_datacleaner\lib::get_envbar_prod_wwwroot();
     $settings->add(
         new admin_setting_heading(
             'cleaner_replace_urls/envbar_heading',

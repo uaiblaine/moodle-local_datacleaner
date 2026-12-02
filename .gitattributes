@@ -25,3 +25,4 @@
 /cleaner/*/lang/pt_br export-ignore
 /mutations            export-ignore
 /phpcs.xml            export-ignore
+/phpunit.xml export-ignore

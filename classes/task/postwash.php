@@ -50,7 +50,8 @@ class postwash extends \core\task\scheduled_task {
 
         require_once($CFG->dirroot . '/local/datacleaner/cli/lib.php');
 
-        // Run safety checks to ensure we are not running on production.
+        // Run safety checks to ensure we are not running on production; run_wash() checks again.
+        clean::set_options(['dryrun' => false, 'verbose' => true]);
         try {
             safety_checks(false, true);
         } catch (\Exception $error) {
@@ -61,7 +62,12 @@ class postwash extends \core\task\scheduled_task {
         clean::debug_info();
         mtrace(get_string('postwashrunning', 'local_datacleaner'));
         $plugins = cleaner::get_enabled_plugins_by_sortorder();
-        clean::run_wash($plugins, ['run-post-wash' => true, 'verbose' => true]);
+        clean::run_wash($plugins, [
+            'run-post-wash' => true,
+            'verbose' => true,
+            // The cron cleaner keeps this task's own lock and run state, see cleaner_cron\clean::clean_metadata().
+            'runningtask' => \core\task\manager::get_canonical_class_name($this),
+        ]);
         mtrace(get_string('postwashcompleted', 'local_datacleaner'));
 
         // If the setting has since been turned off, this is the last scheduled run.

@@ -24,4 +24,3 @@
 
 $string['pluginname'] = 'Excluir logs padrão';
 $string['privacy:metadata'] = 'O plugin de exclusão de logs padrão não armazena nenhum dado pessoal.';
-$string['truncate'] = 'Esvaziar todos os logs padrão do banco de dados';

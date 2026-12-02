@@ -71,6 +71,10 @@ class clean extends \local_datacleaner\clean {
     /**
      * Clear running-task state: scheduled task run metadata and fail delays, the ad-hoc queue and the cron lock rows.
      *
+     * When the wash runs inside a scheduled task (the post-wash task passes its class name as the
+     * 'runningtask' option), that task's own task_scheduled row and its cron lock row are kept: deleting the
+     * lock of the running task would let a cron on another node start it again while it runs.
+     *
      * @param object $config Plugin config; nothing happens unless deletemetadata is set.
      */
     public static function clean_metadata(object $config) {
@@ -80,14 +84,23 @@ class clean extends \local_datacleaner\clean {
 
         self::debug('Removing all traces of running and queued tasks.');
 
+        // The running task's class name is bound, never written into the SQL: MySQL and MariaDB
+        // read the backslashes of a class name inside a quoted literal as escapes.
+        $running = self::$options['runningtask'] ?? '';
+        if (!is_string($running)) {
+            $running = '';
+        }
+        $keeptask = $running === '' ? '' : ' WHERE classname <> ?';
+        $taskparams = $running === '' ? [] : [$running];
+
         // Unlike the core cleanup method, there is no one-hour guard and no task lock here: see execute().
-        self::execute_sql('
+        self::execute_bound("
             UPDATE {task_scheduled}
                SET timestarted = NULL,
                    hostname = NULL,
                    pid = NULL,
-                   faildelay = 0
-        ');
+                   faildelay = 0{$keeptask}
+        ", $taskparams);
 
         // Drop the entire ad-hoc queue: running, queued and failed alike.
         self::execute_sql("DELETE FROM {task_adhoc}");
@@ -95,7 +108,10 @@ class clean extends \local_datacleaner\clean {
         // Purge the cron lock rows carried over from the source database (task locks and
         // the global 'cron_core_cron'), so a stale lock cannot block a task here. Only the
         // DB lock factory stores locks in lock_db; with any other factory this deletes nothing.
-        self::execute_sql("DELETE FROM {lock_db} where resourcekey like 'cron_%'");
+        // The wash lock (local_datacleaner_wash) does not start with cron_ and is never touched.
+        $keeplock = $running === '' ? '' : ' AND resourcekey <> ?';
+        $lockparams = $running === '' ? ['cron_%'] : ['cron_%', 'cron_' . $running];
+        self::execute_bound("DELETE FROM {lock_db} WHERE resourcekey LIKE ?{$keeplock}", $lockparams);
     }
 
     /**
@@ -164,7 +180,7 @@ class clean extends \local_datacleaner\clean {
     /**
      * Run a scheduled task through the full cron machinery.
      *
-     * Unlike a bare $task->execute(), this acquires the task lock, captures the
+     * Unlike calling the task's own execute method, this acquires the task lock, captures the
      * task's log output and records success or failure (setting the fail delay on
      * failure) as a normal cron run does, by delegating to
      * {@see \core\cron::run_inner_scheduled_task()}.

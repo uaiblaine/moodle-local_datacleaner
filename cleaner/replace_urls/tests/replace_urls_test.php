@@ -58,7 +58,6 @@ final class replace_urls_test extends advanced_testcase {
 
     /**
      * Tests that a text column holding the original URL gets the configured newsiteurl.
-     * @group test_replace_url
      */
     public function test_replace_url(): void {
         global $DB;
@@ -77,8 +76,6 @@ final class replace_urls_test extends advanced_testcase {
 
     /**
      * Test that wysiwyg fields (columns paired with a *format column) are replaced with only 'cleanwysiwyg' on.
-     *
-     * @group test_replace_wysiwyg
      */
     public function test_replace_wysiwyg(): void {
         global $DB;
@@ -112,7 +109,6 @@ final class replace_urls_test extends advanced_testcase {
 
     /**
      * Test that an empty newsiteurl falls back to $CFG->wwwroot.
-     * @group without
      */
     public function test_replace_url_with_wwwroot(): void {
         global $DB, $CFG;
@@ -127,5 +123,56 @@ final class replace_urls_test extends advanced_testcase {
         $namesafter = $DB->get_record_sql('SELECT fullname FROM {course} WHERE id=:name', ['name' => $this->course->id]);
 
         $this->assertEquals($CFG->wwwroot, $namesafter->fullname);
+    }
+
+    /**
+     * Text columns are chosen by Moodle's portable meta type, whatever the native type name is
+     * (MySQL and MariaDB report a TEXT column as longtext).
+     */
+    public function test_text_columns_by_meta_type(): void {
+        $column = fn(string $type, string $metatype) => new \database_column_info((object) [
+            'name' => 'x', 'type' => $type, 'meta_type' => $metatype, 'max_length' => -1,
+        ]);
+        $this->assertTrue(clean::is_text_column($column('longtext', 'X')));
+        $this->assertTrue(clean::is_text_column($column('mediumtext', 'X')));
+        $this->assertTrue(clean::is_text_column($column('varchar', 'C')));
+        $this->assertFalse(clean::is_text_column($column('bigint', 'I')));
+    }
+
+    /**
+     * Replacing in the config tables never rewrites the settings that hold the production URL, whatever
+     * 'cleanconfig' says: they are what the wash reads to refuse itself on production.
+     */
+    public function test_cleanconfig_keeps_the_production_url_settings(): void {
+        global $DB;
+
+        set_config('cleanconfig', 1, 'cleaner_replace_urls');
+        set_config('cleanwysiwyg', 0, 'cleaner_replace_urls');
+        set_config('skiptables', '', 'cleaner_replace_urls');
+        set_config('newsiteurl', 'new.origin', 'cleaner_replace_urls');
+
+        $url = 'http://local.origin';
+        set_config('prodwwwroot', $url, 'local_envbar');
+        set_config('original_wwwroot', $url, 'local_datacleaner');
+        set_config('original_wwwroot', $url);
+        set_config('anothersetting', $url, 'local_datacleaner');
+
+        $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
+        $configcleaner::execute();
+
+        // Control: another setting of the same table is replaced, so the config tables were in scope.
+        $this->assertSame(
+            'http://new.origin',
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_datacleaner', 'name' => 'anothersetting'])
+        );
+        $this->assertSame(
+            $url,
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_envbar', 'name' => 'prodwwwroot'])
+        );
+        $this->assertSame(
+            $url,
+            $DB->get_field('config_plugins', 'value', ['plugin' => 'local_datacleaner', 'name' => 'original_wwwroot'])
+        );
+        $this->assertSame($url, $DB->get_field('config', 'value', ['name' => 'original_wwwroot']));
     }
 }

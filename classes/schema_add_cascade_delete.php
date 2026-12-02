@@ -320,13 +320,20 @@ class schema_add_cascade_delete extends clean {
         static $visited = [];
         global $DB;
 
+        // The index statements and the error-text checks are PostgreSQL's; elsewhere the cleaners delete
+        // without the cascade, row by row.
+        if (is_null($schema) && $DB->get_dbfamily() !== 'postgres') {
+            mtrace("Cascade deletes are added on PostgreSQL only; skipped on {$DB->get_dbfamily()}.");
+            return;
+        }
+
         self::$depth++;
 
         // Load the schema for all tables.
         if (is_null($schema)) {
             $schema = self::get_xml_schema();
             foreach ($schema->getTables() as $table) {
-                if ($table == $parent) {
+                if ($table->getName() === $parent) {
                     continue;
                 }
                 self::$unrelated[$table->getName()] = 1;

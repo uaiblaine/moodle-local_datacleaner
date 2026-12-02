@@ -208,31 +208,6 @@ final class table_scrambler_test extends advanced_testcase {
     }
 
     /**
-     * Tests that values from records outside the change-only IDs are returned.
-     *
-     * @return void
-     */
-    public function test_it_gets_values_to_exclude(): void {
-         global $DB;
-         $this->resetAfterTest(true);
-
-        $table = $this->create_test_data();
-        $scrambler = new table_scrambler('test_names', ['first', 'last']);
-        $method = new ReflectionMethod(table_scrambler::class, 'get_values_to_exclude');
-        $method->setAccessible(true);
-
-        self::assertSame([], $method->invoke($scrambler, 'first'));
-
-        $scrambler->set_change_only_ids('2,4');
-        self::assertSame(
-            ['David', 'Bill', 'Brendan', 'Sarah'],
-            $method->invoke($scrambler, 'first')
-        );
-
-        $DB->get_manager()->drop_table($table);
-    }
-
-    /**
      * Tests that scrambling can restrict replacement values to the changed IDs.
      *
      * @return void
@@ -267,19 +242,56 @@ final class table_scrambler_test extends advanced_testcase {
     }
 
     /**
-     * Tests that an exception is thrown when no prime can be found after the given number.
+     * Tests that more retained rows than a statement may bind parameters (65,535 on PostgreSQL) still scramble:
+     * the values of the rows kept unchanged leave the pool through a sub-query, not a list of parameters.
      *
      * @return void
      */
-    public function test_it_throws_an_exception_if_cannot_find_the_next_prime(): void {
-        global $CFG;
-        if ($CFG->branch < 32) {
-            $this->setExpectedException(invalid_parameter_exception::class);
-        } else {
-            $this->expectException(invalid_parameter_exception::class);
+    public function test_it_excludes_retained_values_without_a_parameter_per_value(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        $table = $this->create_test_data([]);
+        $rows = [];
+        for ($i = 1; $i <= 66000; $i++) {
+            $rows[] = ['first' => "f{$i}", 'last' => "l{$i}"];
+        }
+        foreach (array_chunk($rows, 5000) as $chunk) {
+            $DB->insert_records('test_names', $chunk);
         }
 
-        table_scrambler::get_prime_after(999999);
+        $scrambler = new table_scrambler('test_names', ['first', 'last']);
+        $scrambler->set_change_only_ids('1,2,3');
+        $scrambler->set_restrict_values_to_changed_ids();
+        $scrambler->execute();
+
+        $scrambled = $DB->get_records('test_names', null, 'id ASC', 'id, first, last', 0, 4);
+        // The three changed rows take a value from the pool of the changed rows only, or an empty one when the
+        // pool is shorter than the prime; never the value of a retained row.
+        foreach ([1, 2, 3] as $id) {
+            self::assertContains($scrambled[$id]->first, ['', 'f1', 'f2', 'f3']);
+            self::assertContains($scrambled[$id]->last, ['', 'l1', 'l2', 'l3']);
+        }
+        // Control: a retained row is unchanged.
+        self::assertSame('f4', $scrambled[4]->first);
+        self::assertSame(66000, $DB->count_records('test_names'));
+
+        $DB->get_manager()->drop_table($table);
+    }
+
+    /**
+     * Tests that primes are computed past 997, the end of the list the scrambler used to carry: a table of
+     * more than about 945,000 rows needs them.
+     *
+     * @return void
+     */
+    public function test_primes_have_no_upper_limit(): void {
+        self::assertSame(1000003, table_scrambler::get_prime_after(999999));
+        // The square root of 2,000,000 is 1414.2; the first prime at or above 1414 is 1423.
+        self::assertSame([1423, 1427, 1429], table_scrambler::get_prime_factors(3, 2000000));
+        self::assertTrue(table_scrambler::is_prime(1009));
+        self::assertFalse(table_scrambler::is_prime(1001));
+        self::assertFalse(table_scrambler::is_prime(1));
     }
 
     /**

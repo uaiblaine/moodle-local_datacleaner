@@ -77,13 +77,8 @@ final class config_test extends advanced_testcase {
 
         $configcleaner = new clean();
         [$where, $params] = $configcleaner->get_where();
-        if (method_exists($this, 'assertMatchesRegularExpression')) {
-            $this->assertMatchesRegularExpression("/name LIKE ?/", $where);
-            $this->assertMatchesRegularExpression("/value LIKE ?/", $where);
-        } else {
-            $this->assertRegExp("/name LIKE ?/", $where);
-            $this->assertRegExp("/value LIKE ?/", $where);
-        }
+        $this->assertMatchesRegularExpression("/name LIKE ?/", $where);
+        $this->assertMatchesRegularExpression("/value LIKE ?/", $where);
         $this->assertEquals('unittestname1', $params[0]);
         $this->assertEquals('unittestname2', $params[1]);
         $this->assertEquals('unittestname3', $params[2]);
@@ -111,5 +106,31 @@ final class config_test extends advanced_testcase {
         $valsafter = $DB->count_records_select('config', "value LIKE '%unittestvals%'");
         $this->assertEquals(0, $namesafter);
         $this->assertEquals(0, $valsafter);
+    }
+
+    /**
+     * The settings preview escapes names and values and masks secret ones, by name or by shape.
+     */
+    public function test_settings_preview_escapes_and_masks(): void {
+        $this->resetAfterTest(true);
+
+        set_config('names', "unittest%\r\npasswordsaltmain", 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        set_config('unittest<script>alert(1)</script>', '<b>bold</b>');
+        set_config('passwordsaltmain', 'saltvaluenotshown');
+        set_config('unittestkey', 'Abcdef0123456789Abcdef0123456789', 'cleaner_config');
+
+        $setting = new \cleaner_config\admin_setting_preview('cleaner_config/preview', 'Preview', '');
+        $html = $setting->output_html(null);
+
+        $this->assertStringNotContainsString('<script>', $html);
+        $this->assertStringContainsString('unittest&lt;script&gt;', $html);
+        $this->assertStringNotContainsString('<b>bold</b>', $html);
+        $this->assertStringContainsString('&lt;b&gt;bold&lt;/b&gt;', $html);
+        $this->assertStringNotContainsString('saltvaluenotshown', $html);
+        $this->assertStringNotContainsString('Abcdef0123456789Abcdef0123456789', $html);
+        $this->assertStringContainsString(\local_datacleaner\local\secrets::MASK, $html);
+        // Control: a plain value is shown.
+        $this->assertStringContainsString('unittestname1value', $html);
     }
 }

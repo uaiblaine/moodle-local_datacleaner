@@ -182,4 +182,26 @@ final class cleaner_email_test extends advanced_testcase {
             ['user@example.com', 'user@example.com.nosuffix', '.nosuffix', "'example.com', password='<hash>'"],
         ];
     }
+
+    /**
+     * The suffix is compared as a literal at the end of the address: an address that only contains it
+     * elsewhere still gets it, one that ends with it keeps its value.
+     */
+    public function test_suffix_is_an_anchored_literal(): void {
+        global $DB;
+
+        $this->config->emailsuffix = '.invalid';
+        $contains = $this->getDataGenerator()->create_user(['email' => 'x@invalidmail.com']);
+        $inside = $this->getDataGenerator()->create_user(['email' => 'x.invalid@example.com']);
+        $dotted = $this->getDataGenerator()->create_user(['email' => 'y@example.com-invalid']);
+        $ends = $this->getDataGenerator()->create_user(['email' => 'z@example.com.invalid']);
+
+        clean::execute_appendsuffix($this->config, false, false);
+
+        $this->assertSame('x@invalidmail.com.invalid', $DB->get_field('user', 'email', ['id' => $contains->id]));
+        $this->assertSame('x.invalid@example.com.invalid', $DB->get_field('user', 'email', ['id' => $inside->id]));
+        $this->assertSame('y@example.com-invalid.invalid', $DB->get_field('user', 'email', ['id' => $dotted->id]));
+        // Control: the address already ending with the suffix is left alone.
+        $this->assertSame('z@example.com.invalid', $DB->get_field('user', 'email', ['id' => $ends->id]));
+    }
 }

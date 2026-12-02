@@ -185,7 +185,7 @@ class matrix extends moodleform {
                     }
 
                     // For the current environment, populate the contents for searched items.
-                    if ($env->wwwroot == $CFG->wwwroot) {
+                    if (\local_datacleaner\lib::same_site($env->wwwroot, $CFG->wwwroot)) {
                         $mform->setDefault($key, $value);
                     }
 
@@ -193,7 +193,8 @@ class matrix extends moodleform {
                     $mform->setType($key, PARAM_RAW);
                 }
 
-                $mform->addGroup($group, "group_$configname", $plugin . ' | ' . $configname, ' ', false);
+                // Core's form templates print a group label unescaped, so the names are escaped here.
+                $mform->addGroup($group, "group_$configname", s($plugin . ' | ' . $configname), ' ', false);
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);
 
                 if (!empty($notifications)) {
@@ -277,7 +278,8 @@ class matrix extends moodleform {
                     $mform->setType($key, PARAM_RAW);
                 }
 
-                $grouplabel = $plugin . ' | ' . $configname;
+                // Core's form templates print a group label unescaped, so the names are escaped here.
+                $grouplabel = s($plugin . ' | ' . $configname);
                 $mform->addGroup($group, "group_$configname", $grouplabel, ' ', false);
 
                 $notifications = $this->get_admin_setting_notifications($configname, $plugin);

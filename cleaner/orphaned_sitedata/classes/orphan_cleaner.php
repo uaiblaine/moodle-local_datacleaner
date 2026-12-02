@@ -20,7 +20,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
 /**
- * Deletes content files in the file pool that no {files} record references.
+ * Deletes content files in the file pool ($CFG->filedir) that no {files} record references.
  *
  * @package     cleaner_orphaned_sitedata
  * @copyright   2016 Ghada El-Zoghbi <ghada@catalyst-au.net>
@@ -49,6 +49,13 @@ class orphan_cleaner {
     private $deletebytes = 0;
 
     /**
+     * The directories scanned so far, as real paths.
+     *
+     * @var string[]
+     */
+    private $scanned = [];
+
+    /**
      * Constructor.
      *
      * @param mixed $dryrun True to only report what would be deleted.
@@ -72,23 +79,36 @@ class orphan_cleaner {
     }
 
     /**
-     * Delete orphaned files from $CFG->dataroot/filedir and from the automated backup destination, when one is set.
+     * The directories this cleaner has scanned, as real paths.
+     *
+     * @return string[]
+     */
+    public function get_scanned_directories(): array {
+        return $this->scanned;
+    }
+
+    /**
+     * Delete orphaned files from the file pool: $CFG->filedir when config.php sets it, else the dataroot's
+     * filedir, the same choice as core's {@see \file_system_filedir::__construct()}.
+     *
+     * Only the file pool is scanned: the automated backup destination is a flat directory of backup files,
+     * whose names are not content hashes, so this cleaner would read every one of them as orphaned.
      */
     private function delete_orphaned_files() {
         global $CFG;
 
-        $directories = [$CFG->dataroot . '/filedir'];
-
-        $backup = get_config('backup')->backup_auto_destination;
-        if ($backup != '') {
-            $directories[] = $backup;
-        }
+        $directories = [$CFG->filedir ?? $CFG->dataroot . '/filedir'];
 
         foreach ($directories as $directory) {
-            if (!is_dir($directory)) {
-                clean::debug('Directory not found, skipping: ' . $directory);
+            // A missing or unreadable directory has no real path: scanning it would start from the file
+            // system root.
+            $real = is_dir($directory) ? realpath($directory) : false;
+            if ($real === false) {
+                clean::println('Directory not found, skipping: ' . $directory);
+                continue;
             }
-            $this->delete_orphaned_files_from(realpath($directory));
+            $this->scanned[] = $real;
+            $this->delete_orphaned_files_from($real);
         }
     }
 

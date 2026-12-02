@@ -173,4 +173,27 @@ final class courses_test extends \advanced_testcase {
 
         $this->assertStringContainsString('No courses need deletion.', $output);
     }
+
+    /**
+     * A keep list saved by a browser (CRLF line endings) keeps every course on it, not only the last one.
+     */
+    public function test_keep_list_with_crlf_keeps_every_course(): void {
+        global $DB;
+
+        $keep1 = $this->getDataGenerator()->create_course(['shortname' => 'keep1']);
+        $keep2 = $this->getDataGenerator()->create_course(['shortname' => 'keep2']);
+        $other = $this->getDataGenerator()->create_course(['shortname' => 'other']);
+        set_config('minimumage', 0, 'cleaner_courses');
+        set_config('courses', "keep1\r\nkeep2\r\n", 'cleaner_courses');
+
+        new clean();
+        ob_start();
+        clean::execute();
+        ob_get_clean();
+
+        $this->assertTrue($DB->record_exists('course', ['id' => $keep1->id]));
+        $this->assertTrue($DB->record_exists('course', ['id' => $keep2->id]));
+        // Control: a course off the list is deleted.
+        $this->assertFalse($DB->record_exists('course', ['id' => $other->id]));
+    }
 }

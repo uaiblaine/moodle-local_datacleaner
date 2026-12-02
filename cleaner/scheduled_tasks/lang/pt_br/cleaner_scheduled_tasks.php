@@ -22,6 +22,8 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['columncomponent'] = 'Componente';
+$string['columntaskname'] = 'Nome da tarefa';
 $string['disabled'] = 'desativada';
 $string['enabled'] = 'ativada';
 $string['noscheduledtasks'] = 'Não foi encontrada nenhuma tarefa agendada; não é possível exibir o formulário de desativação de tarefas.';
@@ -29,4 +31,5 @@ $string['pluginname'] = 'Tarefas agendadas do limpador';
 $string['privacy:metadata'] = 'O plugin de tarefas agendadas do limpador não armazena nenhum dado pessoal.';
 $string['subtitle'] = 'Selecione uma tarefa para desativá-la na tarefa de pré-lavagem.
 As tarefas não selecionadas não serão afetadas e continuarão ativadas ou desativadas como estão.';
+$string['taskstatus'] = '{$a->name}: atualmente {$a->status}';
 $string['title'] = 'Formulário de desativação de tarefas agendadas';

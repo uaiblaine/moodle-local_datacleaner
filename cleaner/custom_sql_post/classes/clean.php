@@ -62,13 +62,11 @@ class clean extends \local_datacleaner\clean {
             self::execute_sql($config->sql);
         }
 
-        if (!class_exists('\local_envbar\local\envbarlib')) {
-            return;
-        }
-
-        $environments = \local_envbar\local\envbarlib::get_records();
+        // The environment whose URL names this site, through the one reader of local_envbar and the one
+        // comparison of sites; an installation without local_envbar has no environments.
+        $environments = \core\di::get(\local_datacleaner\local\envbar::class)->get_records();
         foreach ($environments as $env) {
-            if ($env->matchpattern !== $CFG->wwwroot) {
+            if (!\local_datacleaner\lib::same_site($env->matchpattern, $CFG->wwwroot)) {
                 continue;
             }
 

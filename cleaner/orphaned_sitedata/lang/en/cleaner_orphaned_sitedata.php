@@ -22,15 +22,15 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['backupfilemissing'] = 'Backup file record {$a} has no stored file to delete; skipped.';
 $string['deletebackups'] = 'Delete backups';
 $string['deletebackups_desc'] = 'Delete all backups (orphaned or not) from site data and the files table.';
 $string['deletecachedfiles'] = 'Delete cached files';
 $string['deletecachedfiles_desc'] = 'Delete all cached files.';
 $string['deleteorphanedfiles'] = 'Delete orphaned files';
-$string['deleteorphanedfiles_desc'] = 'Delete all orphaned files in site data that are no longer referenced in the database.';
+$string['deleteorphanedfiles_desc'] = 'Delete the files in the file pool ($CFG->filedir) that no file record of the database references. The automated backup destination is not scanned.';
 $string['deletetmpfiles'] = 'Delete temporary files';
 $string['deletetmpfiles_desc'] = 'Delete all temporary files.';
-$string['errordeletingfile'] = "ERROR\n\n*** Could not delete: {\$a}\n\n";
 $string['pluginname'] = 'Cleanup orphaned sitedata';
 $string['privacy:metadata'] = 'The cleaner orphaned sitedata plugin does not store any personal data.';
 $string['willdeletebackups'] = 'Will delete {$a} backup file(s).';

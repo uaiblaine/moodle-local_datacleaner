@@ -55,7 +55,12 @@ class task_form extends moodleform {
         $mform->addGroup($headerarray, 'header_array', '', ' ', false);
 
         // Header for each column.
-        $mform->addElement('static', 'description', 'Component', 'Task Name');
+        $mform->addElement(
+            'static',
+            'description',
+            get_string('columncomponent', 'cleaner_scheduled_tasks'),
+            get_string('columntaskname', 'cleaner_scheduled_tasks')
+        );
 
         global $DB;
         $cleanertasks = $DB->get_records_sql("SELECT *
@@ -73,7 +78,10 @@ class task_form extends moodleform {
             $addcomponent[] = $component;
             $name = $task->get_name();
 
-            $status = ($task->get_disabled() == 0) ? "enabled" : "disabled";
+            $status = ($task->get_disabled() == 0)
+                ? get_string('enabled', 'cleaner_scheduled_tasks')
+                : get_string('disabled', 'cleaner_scheduled_tasks');
+            $label = get_string('taskstatus', 'cleaner_scheduled_tasks', (object) ['name' => s($name), 'status' => $status]);
 
             // The task class without the leading backslash that task_scheduled.classname has; index.php adds it back.
             $cbkey = "$class";
@@ -81,7 +89,7 @@ class task_form extends moodleform {
                 'advcheckbox',
                 $cbkey,
                 '',
-                "$name: Currently $status<br><small class='text-dim ml-4'> \\$class</small>",
+                $label . html_writer::empty_tag('br') . html_writer::tag('small', s('\\' . $class), ['class' => 'text-dim ml-4']),
                 ['group' => 1]
             );
 

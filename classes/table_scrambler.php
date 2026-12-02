@@ -16,7 +16,6 @@
 
 namespace local_datacleaner;
 
-use invalid_parameter_exception;
 use xmldb_table;
 
 /**
@@ -37,64 +36,61 @@ class table_scrambler {
     const TEMPORARY_TABLE_NAME_PREFIX = 'tmp_';
 
     /**
-     * Gets the next prime after the given number.
+     * Is the number a prime?
+     *
+     * @param int $number
+     * @return bool
+     */
+    public static function is_prime(int $number): bool {
+        if ($number < 2) {
+            return false;
+        }
+        if ($number % 2 === 0) {
+            return $number === 2;
+        }
+        for ($divisor = 3; $divisor * $divisor <= $number; $divisor += 2) {
+            if ($number % $divisor === 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Gets the smallest prime greater than the given number, computed on demand (no upper limit).
      *
      * @param int $number
      * @return int
-     * @throws invalid_parameter_exception
      */
     public static function get_prime_after($number) {
-        $primes = self::get_primes();
-        for ($i = 0; $i < count($primes); $i++) {
-            if ($primes[$i] > $number) {
-                return $primes[$i];
-            }
+        $candidate = max(2, (int) $number + 1);
+        while (!self::is_prime($candidate)) {
+            $candidate++;
         }
-        throw new invalid_parameter_exception('Cannot find the next prime after [' . $number . '].');
+        return $candidate;
     }
 
     /**
      * Gets $count consecutive primes, the first one the smallest prime at or above floor(sqrt($product)).
      *
-     * Fewer than $count come back when the list of {@see get_primes()} runs out.
+     * The primes are computed on demand, so a table of any size gets as many as it asks for.
      *
      * @param int $count   Number of factors to return
      * @param int $product Product goal
      * @return int[] Factors.
-     * @throws invalid_parameter_exception When floor(sqrt($product)) is above 997, the largest known prime.
      */
     public static function get_prime_factors($count, $product) {
-        $primes = self::get_primes();
-
-        $firstfactor = (int)sqrt($product);
+        $firstfactor = (int) sqrt($product);
 
         // If this number is a prime, use it as the first prime of the factors. Otherwise find the next prime.
-        if (!in_array($firstfactor, $primes)) {
-            $firstfactor = self::get_prime_after($firstfactor);
+        $factor = self::is_prime($firstfactor) ? $firstfactor : self::get_prime_after($firstfactor);
+
+        $factors = [];
+        for ($i = 0; $i < $count; $i++) {
+            $factors[] = $factor;
+            $factor = self::get_prime_after($factor);
         }
-
-        // Return $count primes starting from $firstfactor.
-        $index = array_search($firstfactor, $primes);
-        return array_slice($primes, $index, $count);
-    }
-
-    /**
-     * The primes below 1000, the only ones {@see get_prime_after()} can return.
-     *
-     * @return int[]
-     */
-    private static function get_primes() {
-        return [
-            2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101,
-            103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199,
-            211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317,
-            331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421, 431, 433, 439, 443,
-            449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547, 557, 563, 569, 571, 577,
-            587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659, 661, 673, 677, 683, 691, 701,
-            709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821, 823, 827, 829, 839,
-            853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953, 967, 971, 977, 983,
-            991, 997,
-        ];
+        return $factors;
     }
 
     /**
@@ -227,19 +223,15 @@ class table_scrambler {
         $dbmanager->create_temp_table($table);
         $this->temporarytables[$index] = $table;
 
+        // A value kept by a row that does not change stays out of the pool. One NOT EXISTS over the table
+        // does it with no bound parameter, whatever the number of rows kept (a list of values would pass the
+        // 65,535 parameters PostgreSQL allows).
         $where = '';
-        $params = [];
-        if ($this->restrictvaluestoids) {
-            $excludedvalues = $this->get_values_to_exclude($field);
-            if (!empty($excludedvalues)) {
-                [$excludedsql, $params] = $DB->get_in_or_equal(
-                    $excludedvalues,
-                    SQL_PARAMS_NAMED,
-                    'excluded',
-                    false
-                );
-                $where = "WHERE $field $excludedsql";
-            }
+        if ($this->restrictvaluestoids && !empty($this->changeonlyids)) {
+            $where = "WHERE NOT EXISTS (
+          SELECT 1 FROM {{$this->tabletoscramble}} kept
+          WHERE kept.{$field} = src.{$field} AND NOT kept.id IN ({$this->changeonlyids})
+        )";
         }
 
         // The pool: the first $maxprime distinct values in order of their lowest row id, sorted by value and
@@ -250,8 +242,8 @@ INSERT INTO {{$name}} (value) (
   FROM (
       SELECT norepeated.f
       FROM (
-        SELECT MIN(id), {$field} f
-        FROM {{$this->tabletoscramble}}
+        SELECT MIN(src.id), src.{$field} f
+        FROM {{$this->tabletoscramble}} src
         {$where}
         GROUP BY f
         ORDER BY MIN(id) ASC
@@ -261,7 +253,7 @@ INSERT INTO {{$name}} (value) (
   ORDER BY unsorted.f ASC
 )
 SQL;
-        $DB->execute($sql, $params);
+        $DB->execute($sql);
     }
 
     /**
@@ -292,26 +284,5 @@ $where
 SQL;
 
         $DB->execute($sql);
-    }
-
-    /**
-     * Get the values of $fieldname in the rows that are not changed; empty when every row changes.
-     *
-     * @param string $fieldname
-     * @return array
-     */
-    private function get_values_to_exclude(string $fieldname): array {
-        global $DB;
-
-        if (empty($this->changeonlyids)) {
-            return [];
-        }
-        $records = $DB->get_records_select_menu(
-            $this->tabletoscramble,
-            "NOT id IN ({$this->changeonlyids})",
-            fields: "id, $fieldname"
-        );
-
-        return array_values($records);
     }
 }

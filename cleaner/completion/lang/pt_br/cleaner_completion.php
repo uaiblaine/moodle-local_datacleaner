@@ -23,7 +23,13 @@
  */
 
 $string['categories'] = 'Categorias';
-$string['categories_desc'] = 'Exclui os dados de conclusão apenas dos cursos das categorias selecionadas. Se nenhuma for selecionada, todas as categorias serão processadas.';
+$string['categories_desc'] = 'As categorias de cursos cujos cursos têm os dados de conclusão excluídos.
+
+- Com categorias selecionadas, os cursos dessas categorias são limpos, exceto os listados em "Cursos a ignorar".
+- Sem categoria selecionada e com "Cursos a ignorar" preenchido, todos os cursos são limpos, exceto os listados.
+- Sem categoria selecionada e com "Cursos a ignorar" vazio, nada é limpo.
+
+**Exemplo**: selecione "Arquivo 2024" para excluir os dados de conclusão apenas dos cursos dessa categoria.';
 $string['category'] = 'Categoria';
 $string['coursename'] = 'Nome completo do curso cuja conclusão será mantida';
 $string['courses'] = 'Cursos a ignorar';
