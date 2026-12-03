@@ -23,7 +23,6 @@
  */
 
 $string['cachedef_schema'] = 'Cache de esquema';
-$string['cascadeunsupported'] = 'Neste banco de dados ({$a}) o limpador de dados não adiciona exclusões em cascata: excluir cursos ou usuários remove só as linhas deles e deixa as linhas que dependem deles, inclusive dados pessoais. Só o PostgreSQL remove essas linhas.';
 $string['customsqlrefused'] = 'SQL personalizado não executado: o config.php não define $CFG->{$a} = true;';
 $string['customsqlwouldrefuse'] = 'O SQL personalizado não seria executado: o config.php não define $CFG->{$a} = true;';
 $string['disable'] = 'Desativar';

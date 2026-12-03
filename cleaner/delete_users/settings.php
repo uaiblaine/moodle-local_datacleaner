@@ -28,12 +28,6 @@ if (!$ADMIN->fulltree) {
     return;
 }
 
-// Without the cascade deletes, which only PostgreSQL gets, the rows that depend on deleted users stay.
-$cascadewarning = \local_datacleaner\schema_add_cascade_delete::unsupported_warning();
-if ($cascadewarning !== null) {
-    $settings->add(new admin_setting_heading('cleaner_delete_users/cascadewarning', '', $cascadewarning));
-}
-
 $settings->add(
     new admin_setting_configtext(
         'cleaner_delete_users/minimumage',

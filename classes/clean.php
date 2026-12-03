@@ -916,7 +916,8 @@ abstract class clean {
      * length, so a CLI wash and the post-wash task on another node never overlap.
      *
      * Cleaners below {@see POSTWASH_SORTORDER} form the pre-wash, the others the post-wash. The cascade
-     * delete foreign keys are added once, before the first cleaner that needs them.
+     * delete foreign keys are added once, before the first cleaner that needs them; on a database other than
+     * PostgreSQL the references are recorded instead, and swept after each such cleaner.
      *
      * @param array $plugins The plugins to run.
      * @param mixed $options The options to pass to the plugins; this method also reads 'filter' (run only
@@ -1019,23 +1020,22 @@ abstract class clean {
             mtrace("  [{$plugin->sortorder}] {$task}");
             mtrace($header);
 
-            // Without the cascade deletes the rows that depend on deleted courses and users stay, personal data
-            // included: say so loudly on every run, dry runs too (the decision is to warn, not to refuse).
-            $warning = $class->needs_cascade_delete() ? schema_add_cascade_delete::unsupported_warning() : null;
-            if ($warning !== null) {
-                $line = str_repeat('!', 60);
-                mtrace("{$line}\n  WARNING [{$plugin->name}]: {$warning}\n{$line}");
-            }
-
             if (is_null($cascade) && $class->needs_cascade_delete()) {
                 $cascade = new \local_datacleaner\schema_add_cascade_delete($options);
 
-                // A shutdown function drops them again, see schema_add_cascade_delete::revert().
+                // On PostgreSQL a shutdown function drops the foreign keys again, see
+                // schema_add_cascade_delete::revert(); elsewhere the references are only recorded.
                 $cascade->execute('user');
                 $cascade->execute('course');
             }
 
             $class->execute();
+
+            // Without foreign keys the rows that depended on the deleted users and courses go now, before the
+            // next cleaner reads them; on PostgreSQL nothing is recorded and this does nothing.
+            if ($class->needs_cascade_delete()) {
+                schema_add_cascade_delete::sweep();
+            }
         }
     }
 }
