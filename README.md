@@ -252,8 +252,14 @@ tokens and blanks the system account refresh tokens and the OAuth 2 issuers' cli
 OAuth 2 services on the copy), disables the AI providers, SMS gateways and payment gateways and empties their
 configuration, empties the LTI shared secrets and consumer keys (tool types, activities, tool proxies,
 enrol_lti tools and consumers) and deletes every user's login lockout secret (re-enter those keys on the copy), and, unless "Keep messages and notifications" is on, empties messages,
-notifications and individual and self conversations (a group's conversation keeps its members). A dry run
-prints row counts per table, never values.
+notifications and individual and self conversations (a group's conversation keeps its members). It always
+removes the secrets of the site's own OAuth 2 server (Moodle as authorisation server): the signing and
+encryption keys (`oauth2_private_key` and `oauth2_encryption_key` in `{config}`) and every row of
+`oauth2_server_client_access_tokens`, `_refresh_tokens`, `_auth_codes`, `_granted_scopes` and `_secrets`, then
+purges all caches so no web node keeps the old key files (the other nodes empty their local cache the next time they
+use it). Otherwise anyone holding the copy's database could sign tokens production accepts. Core makes new
+keys on first use; the clients and their redirect URIs stay, but without a secret: an administrator of the copy
+issues each client a new one. A dry run prints row counts per table, never values, and purges nothing.
 
 #### Cron cleaner:
 
@@ -276,9 +282,15 @@ Enable to truncate the standard log table.
 
 This will remove users who have not logged in for a specific number of days. This has its own Settings page.
 
-Removing users and removing courses rely on cascade deletes the wash adds on PostgreSQL only. On MySQL and
-MariaDB they delete the user and course rows and leave the rows that depend on them, personal data included;
-both cleaners warn about it on their settings page and when they run.
+Removing users and removing courses delete the user and course rows only; the rows that depend on them go
+through references the wash guesses from the field names of every `install.xml` (a `userid` field references
+`user.id`, and so on, down to the dependents of dependents). Each guess is checked against the data first: a
+field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
+"Mismatch threshold" setting). On PostgreSQL the accepted references become `ON DELETE CASCADE` foreign keys for
+the length of the wash, dropped again when it ends. On MySQL, MariaDB and any other database the schema is not
+changed: after each of these two cleaners, the wash deletes the rows the references leave without their user,
+course or parent row, and prints the count per table. On every database a row whose reference field is empty
+(NULL) stays, and so do the rows of a field that was not taken for a reference.
 
 #### Remove courses:
 

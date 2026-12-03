@@ -31,6 +31,7 @@ $string['keepmessages_desc'] = 'Define se a limpeza deixa as mensagens, as conve
 * Marcado: todas ficam, com as palavras que os usuários escreveram uns aos outros.
 * Em ambos os casos, os tokens de acesso OAuth 2 do site, os tokens de atualização das contas de sistema e os segredos de cliente OAuth 2 são removidos, e um administrador da cópia conecta de novo os serviços OAuth 2.
 * Em ambos os casos, os provedores de IA, os gateways de SMS e os gateways de pagamento são desativados e têm a configuração esvaziada, e os segredos compartilhados do LTI são esvaziados; um administrador da cópia informa as chaves e ativa tudo de novo.
+* Em ambos os casos, o servidor OAuth 2 do próprio site perde as chaves de assinatura e de criptografia, os tokens, os códigos de autorização, os consentimentos e os segredos de cliente, e todos os caches são limpos para que nenhum nó web guarde as chaves antigas. O núcleo cria chaves novas no primeiro uso; os clientes registrados ficam, e um administrador da cópia emite um segredo novo para cada um.
 
 **Exemplo**: deixe desmarcado em qualquer cópia usada por pessoas de fora da equipe de produção; marque só para reproduzir um problema de mensagens numa cópia tão restrita quanto a produção.';
 $string['messageskept'] = 'As mensagens, as conversas e as notificações foram mantidas.';
@@ -38,11 +39,13 @@ $string['pluginname'] = 'Limpeza do núcleo';
 $string['privacy:metadata'] = 'O plugin de limpeza do núcleo não armazena nenhum dado pessoal.';
 $string['willclearintegrations'] = 'Desativará os provedores de IA, os gateways de SMS e os gateways de pagamento e esvaziará a configuração deles, e esvaziará os segredos compartilhados do LTI.';
 $string['willclearmessages'] = 'Esvaziará as mensagens, as conversas e as notificações.';
+$string['willclearoauth2server'] = 'Removerá as chaves, os tokens, os códigos de autorização, os consentimentos e os segredos de cliente do servidor OAuth 2 deste site, e limpará todos os caches.';
 $string['willclearsecrets'] = 'Removerá os tokens OAuth 2 e os segredos de cliente do site.';
 $string['willdeletemuc'] = 'Excluirá o arquivo MUC.';
 $string['willtruncatetables'] = 'Esvaziará {$a} tabelas.';
 $string['wouldclearintegrations'] = 'Desativaria estes provedores de IA, gateways de SMS e gateways de pagamento e esvaziaria a configuração deles, e esvaziaria estes segredos compartilhados do LTI:';
 $string['wouldclearmessages'] = 'Removeria estas mensagens, conversas e notificações:';
+$string['wouldclearoauth2server'] = 'Removeria estas chaves e linhas do servidor OAuth 2 deste site, e limparia todos os caches:';
 $string['wouldclearsecrets'] = 'Removeria ou esvaziaria estas credenciais OAuth 2:';
 $string['woulddeletemuc'] = 'Excluiria o arquivo MUC.';
 $string['wouldtruncatetables'] = 'Esvaziaria {$a} tabelas.';

@@ -23,8 +23,11 @@ use core\base;
  *
  * Moodle declares no ON DELETE CASCADE foreign keys, so deleting users or courses row by row through
  * the APIs is slow. This class guesses the references from the install.xml field names (e.g. a userid
- * field references user.id), adds them as ON DELETE CASCADE foreign keys for the wash, and drops them
- * again at shutdown. The index statements and the error-text checks are PostgreSQL syntax.
+ * field references user.id) and checks each against the data. On PostgreSQL it adds the accepted ones as
+ * ON DELETE CASCADE foreign keys for the wash and drops them again at shutdown; the index statements and
+ * the error-text checks there are PostgreSQL syntax. On every other database it changes no schema (an
+ * InnoDB foreign key rebuilds the table): it records the accepted references, and {@see sweep()} deletes
+ * the rows they leave orphaned after each cleaner that deletes users or courses.
  *
  * @package    local_datacleaner
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -46,6 +49,21 @@ class schema_add_cascade_delete extends clean {
      * @var array
      */
     protected static $unrelated = [];
+
+    /**
+     * Parent tables {@see execute()} has processed in this request, as keys.
+     *
+     * @var array
+     */
+    protected static $visited = [];
+
+    /**
+     * References accepted on a database without the foreign keys, in discovery order (a parent's before its
+     * children's), as [parent table, child table, child field] lists; {@see sweep()} reads them.
+     *
+     * @var array
+     */
+    protected static $references = [];
 
     /**
      * Recursion depth of {@see execute()}; the summary prints when it returns to 0.
@@ -181,9 +199,6 @@ class schema_add_cascade_delete extends clean {
             case 'course':
                 $checks[] = 'courses';
                 break;
-            case 'grade_grades':
-                $checks[] = 'grade';
-                break;
             case 'context':
                 $checks[] = 'parentcontext';
                 break;
@@ -214,21 +229,112 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Try to add a cascade delete.
+     * Check a candidate reference against the data, before any parent row is deleted.
      *
      * Child rows whose field matches no parent id would make the foreign key fail, so they are deleted
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
+     * A NULL field counts as an orphan here, on every database. The same check runs on every database;
+     * a statement the database refuses throws to the caller.
+     *
+     * @param string $parent The parent (one) table in the relationship.
+     * @param string $tablename The child (many) table in the relationship.
+     * @param string $fieldname The child field that may contain the parent id.
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return bool Whether the field is taken for a reference.
+     * @throws \dml_exception When the database refuses a statement.
+     */
+    private static function qualify_reference(string $parent, string $tablename, string $fieldname, ?string $dbfamily): bool {
+        global $DB;
+
+        $config = get_config('local_datacleaner');
+        $mismatchlimit = isset($config->mismatch_threshold) ? $config->mismatch_threshold : 5;
+
+        if ($mismatchlimit) {
+            // Count the orphaned child rows that would make the foreign key fail.
+            self::debug("Checking for mismatches between {$parent} and {$tablename}.{$fieldname}.\r");
+            $conflicts = $DB->count_records_sql(
+                "SELECT COUNT('x') FROM {{$tablename}}
+                LEFT JOIN {{$parent}} ON {{$tablename}}.{$fieldname} = {{$parent}}.id
+                WHERE {{$parent}}.id IS NULL"
+            );
+            if ($conflicts) {
+                self::debug("Getting total number of records in {$tablename}.\r");
+                $total = $DB->count_records($tablename);
+                if ($total > 100 && ($conflicts / $total) < ($mismatchlimit / 100)) {
+                    self::debug("Deleting {$conflicts} of {$total} records from {$tablename} that don't match {$parent} ... ");
+                    $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+                } else {
+                    if ($conflicts < $total) {
+                        $percentage = round($conflicts * 100 / $total, 2);
+                        if ($total < 100) {
+                            $lessthan100 = "Since the total number of records is less than 100, the system is erring on the" .
+                                           " side of caution. ";
+                        } else {
+                            $lessthan100 = '';
+                        }
+                        self::debug("{$conflicts}/{$total} records ({$percentage}%) from the {$fieldname} field in " .
+                                    "{$tablename} don't match {$parent} ids. " .
+                                    "{$lessthan100}Assuming this is not really a candidate for referential integrity.\n");
+                    }
+                    return false;
+                }
+            }
+        } else {
+            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+        }
+        return true;
+    }
+
+    /**
+     * The statement that deletes the child rows whose field names no parent row.
+     *
+     * MySQL and MariaDB get their multi-table DELETE with a LEFT JOIN; every other database, PostgreSQL
+     * included, the NOT EXISTS form, which PostgreSQL plans as an anti-join.
+     *
+     * @param string $parent The parent table.
+     * @param string $child The child table.
+     * @param string $field The child field that holds the parent id.
+     * @param bool $keepnull Whether a NULL field is kept, as a foreign key keeps it ({@see sweep()}); without it a
+     *                       NULL field is an orphan, as in {@see qualify_reference()}.
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return string
+     */
+    public static function orphan_delete_sql(
+        string $parent,
+        string $child,
+        string $field,
+        bool $keepnull,
+        ?string $dbfamily = null
+    ): string {
+        global $DB;
+
+        if (($dbfamily ?? $DB->get_dbfamily()) === 'mysql') {
+            $keep = $keepnull ? " AND c.{$field} IS NOT NULL" : '';
+            return "DELETE c FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field} WHERE p.id IS NULL{$keep}";
+        }
+        $keep = $keepnull ? " AND {{$child}}.{$field} IS NOT NULL" : '';
+        return "DELETE FROM {{$child}} WHERE NOT EXISTS (
+                    SELECT 1 FROM {{$parent}} WHERE {{$child}}.{$field} = {{$parent}}.id){$keep}";
+    }
+
+    /**
+     * Try to make deletes from $parent reach $tablename through $fieldname.
+     *
+     * The reference is first checked against the data ({@see qualify_reference()}). On PostgreSQL an accepted
+     * one becomes an ON DELETE CASCADE foreign key; on every other database it is recorded for {@see sweep()}
+     * ({@see try_record_reference()}).
      *
      * @param string $parent The parent (one) table in the relationship.
      * @param string $tablename The child (many) table in the relationship.
      * @param string $fieldname The child field that may contain the parent id.
      * @param string $indexname The indexname upon which to base the constraint name.
+     * @param string|null $dbfamily The database family; the site's when null.
      *
-     * @return bool Whether a relationship was added.
+     * @return bool Whether a relationship was added or recorded.
      */
-    private static function try_add_cascade_delete($parent, $tablename, $fieldname, $indexname) {
+    private static function try_add_cascade_delete($parent, $tablename, $fieldname, $indexname, ?string $dbfamily = null) {
         global $DB;
 
         if (!self::can_foreign_key_be_added($parent, $tablename, $fieldname)) {
@@ -236,48 +342,13 @@ class schema_add_cascade_delete extends clean {
             return false;
         }
 
-        try {
-            $config = get_config('local_datacleaner');
-            $mismatchlimit = isset($config->mismatch_threshold) ? $config->mismatch_threshold : 5;
+        if (!self::is_supported($dbfamily)) {
+            return self::try_record_reference($parent, $tablename, $fieldname, $dbfamily);
+        }
 
-            if ($mismatchlimit) {
-                // Count the orphaned child rows that would make the foreign key fail.
-                self::debug("Checking for mismatches between {$parent} and {$tablename}.{$fieldname}.\r");
-                $conflicts = $DB->count_records_sql(
-                    "SELECT COUNT('x') FROM {{$tablename}}
-                    LEFT JOIN {{$parent}} ON {{$tablename}}.{$fieldname} = {{$parent}}.id
-                    WHERE {{$parent}}.id IS NULL"
-                );
-                if ($conflicts) {
-                    self::debug("Getting total number of records in {$tablename}.\r");
-                    $total = $DB->count_records($tablename);
-                    if ($total > 100 && ($conflicts / $total) < ($mismatchlimit / 100)) {
-                        self::debug("Deleting {$conflicts} of {$total} records from {$tablename} that don't match {$parent} ... ");
-                        $DB->execute(
-                            "DELETE FROM {{$tablename}} WHERE NOT EXISTS (
-                        SELECT 1 FROM {{$parent}} WHERE {{$tablename}}.{$fieldname} = {{$parent}}.id)"
-                        );
-                    } else {
-                        if ($conflicts < $total) {
-                            $percentage = round($conflicts * 100 / $total, 2);
-                            if ($total < 100) {
-                                $lessthan100 = "Since the total number of records is less than 100, the system is erring on the" .
-                                               " side of caution. ";
-                            } else {
-                                $lessthan100 = '';
-                            }
-                            self::debug("{$conflicts}/{$total} records ({$percentage}%) from the {$fieldname} field in " .
-                                        "{$tablename} don't match {$parent} ids. " .
-                                        "{$lessthan100}Assuming this is not really a candidate for referential integrity.\n");
-                        }
-                        return false;
-                    }
-                }
-            } else {
-                $DB->execute(
-                    "DELETE FROM {{$tablename}} WHERE NOT EXISTS (
-                        SELECT 1 FROM {{$parent}} WHERE {{$tablename}}.{$fieldname} = {{$parent}}.id)"
-                );
+        try {
+            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily)) {
+                return false;
             }
             self::debug("Adding cascade delete to {$tablename}, field {$fieldname} for deletions from table {$parent} ... ");
             $DB->execute("ALTER TABLE {{$tablename}}
@@ -312,23 +383,106 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
+     * Check a reference and record it for {@see sweep()}, on a database that gets no foreign keys.
+     *
+     * A statement the database refuses (a char field named like a reference, a missing table) skips this
+     * reference only, whatever the error: the error texts differ between databases, so none is read.
+     *
+     * @param string $parent The parent table.
+     * @param string $tablename The child table.
+     * @param string $fieldname The child field that may contain the parent id.
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return bool Whether the reference was recorded.
+     */
+    private static function try_record_reference(string $parent, string $tablename, string $fieldname, ?string $dbfamily): bool {
+        try {
+            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily)) {
+                return false;
+            }
+        } catch (\dml_exception $e) {
+            self::debug("Skipping {$tablename}.{$fieldname} for {$parent}: {$e->getMessage()}\n");
+            return false;
+        }
+        self::$references[] = [$parent, $tablename, $fieldname];
+        self::debug("Recorded {$tablename}.{$fieldname} for the sweep of deletions from {$parent}.\n");
+        return true;
+    }
+
+    /**
+     * Delete the rows the recorded references leave orphaned, on a database that got no foreign keys.
+     *
+     * {@see clean::run_wash()} calls it after each cleaner that deletes users or courses. The references go in
+     * discovery order, a parent's before its children's, so the rows a reference deletes leave their own
+     * children orphaned in time for the later references of the same pass. A reference earlier in the order
+     * whose parent loses rows later in the pass needs another one: passes repeat until one finds nothing, at
+     * most one per reference plus one. A NULL field is never swept, as a foreign key never deletes its row.
+     * A reference whose statement fails is reported and left out of the later passes. Through the wash a dry
+     * run records no reference, so the sweep has nothing to count; called with recorded references it counts one
+     * pass and deletes nothing. PostgreSQL records no reference, so there nothing runs. The sweep cannot tell an
+     * orphan left by the cleaners from a dangling row written during the wash after the discovery: it deletes both,
+     * as the foreign key would have refused the second.
+     *
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return int The rows deleted, or in a dry run the rows the first pass would delete.
+     */
+    public static function sweep(?string $dbfamily = null): int {
+        global $DB;
+
+        $references = self::$references;
+        $dryrun = !empty(self::$options['dryrun']);
+        $maxpasses = count($references) + 1;
+        $total = 0;
+        $pass = 0;
+        do {
+            $pass++;
+            $found = 0;
+            foreach ($references as $key => [$parent, $child, $field]) {
+                try {
+                    $count = $DB->count_records_sql(
+                        "SELECT COUNT('x') FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field}
+                          WHERE p.id IS NULL AND c.{$field} IS NOT NULL"
+                    );
+                    if (!$count) {
+                        continue;
+                    }
+                    if ($dryrun) {
+                        mtrace("Would delete {$count} rows of {$child} whose {$field} names no {$parent} row.");
+                    } else {
+                        $DB->execute(self::orphan_delete_sql($parent, $child, $field, true, $dbfamily));
+                        mtrace("Deleted {$count} rows of {$child} whose {$field} names no {$parent} row.");
+                    }
+                    $found += $count;
+                } catch (\dml_exception $e) {
+                    mtrace("ERROR: could not sweep {$child}.{$field} for {$parent}: {$e->getMessage()}");
+                    unset($references[$key]);
+                }
+            }
+            $total += $found;
+        } while ($found && !$dryrun && $pass < $maxpasses);
+
+        if ($found && !$dryrun) {
+            mtrace("WARNING: the sweep still deleted rows in its last pass ({$pass}); orphans may remain.");
+        }
+        return $total;
+    }
+
+    /**
      * Add cascade deletes from $parent to every table with a field that looks like a reference to it,
      * then recurse into those tables. Each table is visited once per request.
      *
+     * On PostgreSQL each accepted reference becomes a foreign key; elsewhere it is recorded for {@see sweep()}.
+     * The candidates, their order and their check are the same on every database.
+     *
      * @param string $parent The parent table to process.
      * @param \xmldb_structure|null $schema Schema of every table; null to load it, as the top-level call does.
+     * @param string|null $dbfamily The database family; the site's when null.
      * @return void
      */
-    public static function execute($parent = 'user', $schema = null) {
-        static $visited = [];
+    public static function execute($parent = 'user', $schema = null, ?string $dbfamily = null) {
         global $DB;
 
-        // The index statements and the error-text checks are PostgreSQL's; elsewhere the cleaners delete
-        // without the cascade, row by row.
-        if (is_null($schema) && !self::is_supported()) {
-            mtrace("Cascade deletes are added on PostgreSQL only; skipped on {$DB->get_dbfamily()}.");
-            return;
-        }
+        $dbfamily ??= $DB->get_dbfamily();
+        $foreignkeys = self::is_supported($dbfamily);
 
         self::$depth++;
 
@@ -343,16 +497,18 @@ class schema_add_cascade_delete extends clean {
             }
         }
 
-        if (isset($visited[$parent])) {
+        if (isset(self::$visited[$parent])) {
             self::$depth--;
             return;
         }
 
-        $visited[$parent] = true;
+        self::$visited[$parent] = true;
 
         if (self::$options['dryrun']) {
-            self::$numindices++;
-        } else {
+            if ($foreignkeys) {
+                self::$numindices++;
+            }
+        } else if ($foreignkeys) {
             self::debug(">> Setting up cascade deletion for {$parent}\n");
 
             // Add index.
@@ -406,7 +562,7 @@ class schema_add_cascade_delete extends clean {
                     if (self::$options['dryrun']) {
                         self::$numcascadedeletes++;
                     } else {
-                        if (!self::try_add_cascade_delete($parent, $tablename, $fieldname, $indexname)) {
+                        if (!self::try_add_cascade_delete($parent, $tablename, $fieldname, $indexname, $dbfamily)) {
                             continue;
                         }
                     }
@@ -417,7 +573,7 @@ class schema_add_cascade_delete extends clean {
         }
 
         foreach ($torecurseinto as $tablename) {
-            self::execute($tablename, $schema);
+            self::execute($tablename, $schema, $dbfamily);
         }
 
         self::$depth--;
@@ -432,8 +588,13 @@ class schema_add_cascade_delete extends clean {
             }
 
             if (self::$options['dryrun'] && (self::$numindices || self::$numcascadedeletes)) {
-                echo "Would attempt to add " . self::$numindices . " indices and " . self::$numcascadedeletes .
-                     " cascade deletes flowing from table '{$parent}'.\n";
+                if ($foreignkeys) {
+                    echo "Would attempt to add " . self::$numindices . " indices and " . self::$numcascadedeletes .
+                         " cascade deletes flowing from table '{$parent}'.\n";
+                } else {
+                    echo "Would check " . self::$numcascadedeletes . " references flowing from table '{$parent}', and " .
+                         "delete the rows they leave orphaned after each cleaner that deletes users or courses.\n";
+                }
             }
         }
     }
@@ -467,27 +628,13 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Does this database get the cascade deletes?
+     * Does this database get the ON DELETE CASCADE foreign keys? Every other one gets {@see sweep()}.
      *
      * @param string|null $dbfamily The database family; the site's when null.
-     * @return bool True on PostgreSQL only, whose syntax and error texts the class reads.
+     * @return bool True on PostgreSQL only, whose syntax and error texts the foreign key path reads.
      */
     public static function is_supported(?string $dbfamily = null): bool {
         global $DB;
         return ($dbfamily ?? $DB->get_dbfamily()) === 'postgres';
-    }
-
-    /**
-     * The warning that deleting courses or users leaves their dependent rows on this database, or null where the
-     * cascade deletes remove them. Printed by a wash running a cleaner that needs them, and on those cleaners'
-     * settings pages.
-     *
-     * @param string|null $dbfamily The database family; the site's when null.
-     * @return string|null
-     */
-    public static function unsupported_warning(?string $dbfamily = null): ?string {
-        global $DB;
-        $dbfamily ??= $DB->get_dbfamily();
-        return self::is_supported($dbfamily) ? null : get_string('cascadeunsupported', 'local_datacleaner', $dbfamily);
     }
 }

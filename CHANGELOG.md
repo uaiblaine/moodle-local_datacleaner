@@ -1,5 +1,24 @@
 # Changelog
 
+## [2026120301] - 2026-12-03 (fork 2026010126+uai.5)
+
+**Upgrade:** after a wash, OAuth 2 server clients on the copy have no secret: issue a new one for each client the
+copy needs. Core generates new OAuth 2 server keys on first use.
+
+### Security
+
+- The core cleaner clears the OAuth 2 server of core 5.3 on every wash: its private and encryption keys (the
+  `oauth2_private_key` and `oauth2_encryption_key` settings), access and refresh tokens, authorisation codes, granted
+  scopes and client secrets, then purges the caches so no node keeps the old key files. With production's keys,
+  anyone holding the copy's database could sign access tokens that production accepts, for any user and scope.
+  Clients and their redirect URIs stay.
+- Removing users or courses on MySQL and MariaDB now removes the rows that depend on them, personal data included:
+  the references the wash finds are checked against the data first, as on PostgreSQL, and swept after each cleaner
+  that deletes users or courses (a multi-table `DELETE ... JOIN` on MySQL and MariaDB). PostgreSQL keeps its
+  `ON DELETE CASCADE` foreign keys and is unchanged. The warning that these rows stayed is gone.
+- Removing users no longer deletes assignments and lessons whose maximum grade equals the id of a deleted grade row (a
+  field named `grade` was taken for a reference to the gradebook), on every database.
+
 ## [2026120300] - 2026-12-03 (fork 2026010126+uai.4)
 
 ### Security

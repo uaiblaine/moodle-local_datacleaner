@@ -23,7 +23,6 @@
  */
 
 $string['cachedef_schema'] = 'Schema cache';
-$string['cascadeunsupported'] = 'On this database ({$a}) the data cleaner adds no cascade deletes: deleting courses or users removes their rows only, and leaves the rows that depend on them, personal data included. Only PostgreSQL removes those rows.';
 $string['customsqlrefused'] = 'Custom SQL not run: config.php does not set $CFG->{$a} = true;';
 $string['customsqlwouldrefuse'] = 'Would not run the custom SQL: config.php does not set $CFG->{$a} = true;';
 $string['disable'] = 'Disable';

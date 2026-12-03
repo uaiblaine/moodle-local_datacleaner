@@ -1,5 +1,5 @@
 <?php
-// This file is part of Moodle - http://moodle.org/
+// This file is part of Moodle - https://moodle.org/
 //
 // Moodle is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -12,30 +12,222 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace local_datacleaner;
 
 use advanced_testcase;
+use cleaner_datacleanercascadeprobe\clean as cascadeprobe;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * The cascade deletes: their removal at the end of a wash, and the warning on the databases that do not get them.
+ * The cascade deletes: the foreign keys PostgreSQL gets, the orphan sweep every other database gets, and their removal.
+ *
+ * The references are discovered in tables of the test's own (dctest_*), so that no test adds a foreign key to a
+ * core table of the PHPUnit site.
  *
  * @package    local_datacleaner
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversClass(schema_add_cascade_delete::class)]
+#[CoversClass(clean::class)]
 final class cascade_delete_test extends advanced_testcase {
+    /** @var string A family with neither PostgreSQL's foreign keys nor MySQL's own delete: the portable sweep. */
+    const PORTABLE = 'mssql';
+
+    /** @var array Test tables, children after their parents: name => [integer fields, char fields]. */
+    const TABLES = [
+        'dctest_pa' => [[], []],
+        'dctest_pb' => [[], []],
+        'dctest_kid' => [['dctest_paid'], []],
+        'dctest_grand' => [['dctest_kidid'], []],
+        'dctest_loose' => [['dctest_paid'], []],
+        'dctest_text' => [[], ['dctest_paid']],
+        'dctest_x' => [['dctest_paid', 'dctest_pbid'], []],
+        'dctest_y' => [['dctest_xid'], []],
+    ];
+
     /**
-     * Queue removal statements as the cascade would, without registering the shutdown function.
-     *
-     * @param string[] $queries The statements, oldest first.
+     * Create the test tables and forget any discovery an earlier test made.
      */
-    private function queue(array $queries): void {
-        $property = new \ReflectionProperty(schema_add_cascade_delete::class, 'constraintremovalqueries');
-        $property->setValue(null, $queries);
+    protected function setUp(): void {
+        global $DB;
+        parent::setUp();
+        $this->resetAfterTest(true);
+        require_once(__DIR__ . '/../fixtures/cascade_probe_cleaner.php');
+        $this->reset_cascade_state();
+        clean::set_options(['dryrun' => false, 'verbose' => false]);
+
+        $dbman = $DB->get_manager();
+        foreach (array_keys(self::TABLES) as $name) {
+            $table = $this->table($name);
+            if ($dbman->table_exists($table)) {
+                $dbman->drop_table($table);
+            }
+            $dbman->create_table($table);
+        }
+    }
+
+    /**
+     * Drop what PostgreSQL got and the test tables, children first.
+     */
+    protected function tearDown(): void {
+        global $DB;
+        ob_start();
+        schema_add_cascade_delete::revert();
+        ob_end_clean();
+
+        $dbman = $DB->get_manager();
+        foreach (array_reverse(array_keys(self::TABLES)) as $name) {
+            $table = new \xmldb_table($name);
+            if ($dbman->table_exists($table)) {
+                $dbman->drop_table($table);
+            }
+        }
+        $this->reset_cascade_state();
+        clean::set_options(['dryrun' => false, 'verbose' => false]);
+        parent::tearDown();
+    }
+
+    /**
+     * Put every static of the cascade class back to its default, as in a new process.
+     */
+    private function reset_cascade_state(): void {
+        $defaults = [
+            'constraintremovalqueries' => [],
+            'unrelated' => [],
+            'depth' => 0,
+            'numindices' => 0,
+            'numcascadedeletes' => 0,
+            'visited' => [],
+            'references' => [],
+        ];
+        foreach ($defaults as $name => $value) {
+            $this->set_static($name, $value);
+        }
+    }
+
+    /**
+     * Set a static property of the cascade class.
+     *
+     * @param string $name Property name.
+     * @param mixed $value New value.
+     */
+    private function set_static(string $name, mixed $value): void {
+        $property = new \ReflectionProperty(schema_add_cascade_delete::class, $name);
+        $property->setValue(null, $value);
+    }
+
+    /**
+     * The references recorded for the sweep.
+     *
+     * @return array
+     */
+    private function references(): array {
+        return (new \ReflectionProperty(schema_add_cascade_delete::class, 'references'))->getValue();
+    }
+
+    /**
+     * The XMLDB definition of a test table: id, a name and the fields of {@see TABLES}.
+     *
+     * @param string $name Table name.
+     * @return \xmldb_table
+     */
+    private function table(string $name): \xmldb_table {
+        [$ints, $chars] = self::TABLES[$name];
+        $table = new \xmldb_table($name);
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('name', XMLDB_TYPE_CHAR, '20', null, null, null, null);
+        foreach ($ints as $field) {
+            $table->add_field($field, XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        }
+        foreach ($chars as $field) {
+            $table->add_field($field, XMLDB_TYPE_CHAR, '20', null, null, null, null);
+        }
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        return $table;
+    }
+
+    /**
+     * Run the discovery from $parent over the named test tables only, and return what it printed.
+     *
+     * @param string[] $names The tables of the schema, in this order.
+     * @param string $parent The parent table to start from.
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return string
+     */
+    private function discover(array $names, string $parent, ?string $dbfamily): string {
+        $schema = new \xmldb_structure('dctest');
+        foreach ($names as $name) {
+            $schema->addTable($this->table($name));
+        }
+        ob_start();
+        try {
+            schema_add_cascade_delete::execute($parent, $schema, $dbfamily);
+        } finally {
+            $output = ob_get_clean();
+        }
+        return $output;
+    }
+
+    /**
+     * Run the sweep and return the rows it counted, with what it printed.
+     *
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return array [int rows, string output]
+     */
+    private function sweep(?string $dbfamily): array {
+        ob_start();
+        try {
+            $rows = schema_add_cascade_delete::sweep($dbfamily);
+        } finally {
+            $output = ob_get_clean();
+        }
+        return [$rows, $output];
+    }
+
+    /**
+     * Insert a row into a test table.
+     *
+     * @param string $table Table name.
+     * @param array $fields Field values.
+     * @return int The new id.
+     */
+    private function row(string $table, array $fields = []): int {
+        global $DB;
+        return (int) $DB->insert_record($table, (object) ($fields + ['name' => 'r']));
+    }
+
+    /**
+     * The number of foreign keys of a test table.
+     *
+     * @param string $table Table name, without the prefix.
+     * @return int
+     */
+    private function foreign_keys(string $table): int {
+        global $CFG, $DB;
+        return $DB->count_records_sql(
+            "SELECT COUNT(1)
+               FROM information_schema.table_constraints
+              WHERE table_name = :tablename AND constraint_type = 'FOREIGN KEY'",
+            ['tablename' => $CFG->prefix . $table]
+        );
+    }
+
+    /**
+     * Two parents, each with a child and a grandchild.
+     *
+     * @return array Ids: [pa1, pa2, kid1, kid2, grand1, grand2].
+     */
+    private function family_tree(): array {
+        $pa1 = $this->row('dctest_pa');
+        $pa2 = $this->row('dctest_pa');
+        $kid1 = $this->row('dctest_kid', ['dctest_paid' => $pa1]);
+        $kid2 = $this->row('dctest_kid', ['dctest_paid' => $pa2]);
+        $grand1 = $this->row('dctest_grand', ['dctest_kidid' => $kid1]);
+        $grand2 = $this->row('dctest_grand', ['dctest_kidid' => $kid2]);
+        return [$pa1, $pa2, $kid1, $kid2, $grand1, $grand2];
     }
 
     /**
@@ -43,11 +235,10 @@ final class cascade_delete_test extends advanced_testcase {
      */
     public function test_revert_runs_every_statement(): void {
         global $DB;
-        $this->resetAfterTest(true);
         set_config('dcrevert', 'before', 'local_datacleaner');
 
         // Newest first: the failing statement runs before the update.
-        $this->queue([
+        $this->set_static('constraintremovalqueries', [
             "UPDATE {config_plugins} SET value = 'after' WHERE plugin = 'local_datacleaner' AND name = 'dcrevert'",
             'DROP INDEX dc_no_such_index_for_this_test',
         ]);
@@ -67,17 +258,356 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * Only PostgreSQL gets the cascade deletes; every other database gets the warning that dependent rows stay.
+     * Only PostgreSQL gets the foreign keys.
      */
-    public function test_unsupported_warning(): void {
+    public function test_is_supported_on_postgres_only(): void {
         $this->assertTrue(schema_add_cascade_delete::is_supported('postgres'));
-        $this->assertNull(schema_add_cascade_delete::unsupported_warning('postgres'));
         foreach (['mysql', 'mssql', 'oracle'] as $family) {
             $this->assertFalse(schema_add_cascade_delete::is_supported($family));
-            $this->assertSame(
-                get_string('cascadeunsupported', 'local_datacleaner', $family),
-                schema_add_cascade_delete::unsupported_warning($family)
-            );
         }
+    }
+
+    /**
+     * PostgreSQL gets ON DELETE CASCADE foreign keys down to the grandchild, and nothing is recorded for a sweep.
+     */
+    public function test_postgres_adds_foreign_keys_and_records_nothing(): void {
+        global $DB;
+        if ($DB->get_dbfamily() !== 'postgres') {
+            $this->markTestSkipped('The foreign keys are added on PostgreSQL only.');
+        }
+        [$pa1, , $kid1, $kid2, $grand1, $grand2] = $this->family_tree();
+
+        $this->discover(['dctest_pa', 'dctest_kid', 'dctest_grand'], 'dctest_pa', null);
+
+        $this->assertSame([], $this->references());
+        $this->assertSame(1, $this->foreign_keys('dctest_kid'));
+        $this->assertSame(1, $this->foreign_keys('dctest_grand'));
+
+        // The database itself removes the dependents, at the delete.
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertFalse($DB->record_exists('dctest_grand', ['id' => $grand1]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid2]));
+        $this->assertTrue($DB->record_exists('dctest_grand', ['id' => $grand2]));
+
+        // Nothing is left for a sweep to do there.
+        [$rows] = $this->sweep(null);
+        $this->assertSame(0, $rows);
+    }
+
+    /**
+     * Elsewhere the same references are recorded in discovery order, no foreign key is added, and the sweep
+     * removes the child and the grandchild of a deleted parent.
+     */
+    public function test_portable_records_references_and_sweeps_two_levels(): void {
+        global $DB;
+        [$pa1, , $kid1, $kid2, $grand1, $grand2] = $this->family_tree();
+
+        $this->discover(['dctest_pa', 'dctest_kid', 'dctest_grand'], 'dctest_pa', self::PORTABLE);
+
+        $this->assertSame([
+            ['dctest_pa', 'dctest_kid', 'dctest_paid'],
+            ['dctest_kid', 'dctest_grand', 'dctest_kidid'],
+        ], $this->references());
+        $this->assertSame(0, $this->foreign_keys('dctest_kid'));
+        $this->assertSame(0, $this->foreign_keys('dctest_grand'));
+
+        // Without a foreign key the delete leaves the dependents until the sweep.
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid1]));
+
+        [$rows, $output] = $this->sweep(self::PORTABLE);
+
+        $this->assertSame(2, $rows);
+        $this->assertStringContainsString('Deleted 1 rows of dctest_kid', $output);
+        $this->assertStringContainsString('Deleted 1 rows of dctest_grand', $output);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertFalse($DB->record_exists('dctest_grand', ['id' => $grand1]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid2]));
+        $this->assertTrue($DB->record_exists('dctest_grand', ['id' => $grand2]));
+    }
+
+    /**
+     * On MySQL and MariaDB the site's own family takes the multi-table delete: no foreign key, the dependents of
+     * a deleted parent go down to the grandchild, and an empty reference stays.
+     */
+    public function test_mysql_sweep(): void {
+        global $DB;
+        if ($DB->get_dbfamily() !== 'mysql') {
+            $this->markTestSkipped('The multi-table delete runs on MySQL and MariaDB only.');
+        }
+        [$pa1, , $kid1, $kid2, $grand1, $grand2] = $this->family_tree();
+
+        $this->discover(['dctest_pa', 'dctest_kid', 'dctest_grand'], 'dctest_pa', null);
+        $this->assertCount(2, $this->references());
+        $this->assertSame(0, $this->foreign_keys('dctest_kid'));
+
+        $empty = $this->row('dctest_kid', ['dctest_paid' => null]);
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        [$rows] = $this->sweep(null);
+
+        $this->assertSame(2, $rows);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertFalse($DB->record_exists('dctest_grand', ['id' => $grand1]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid2]));
+        $this->assertTrue($DB->record_exists('dctest_grand', ['id' => $grand2]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $empty]));
+    }
+
+    /**
+     * An empty (NULL) reference is not an orphan, as a foreign key never deletes it; a dangling one is.
+     */
+    public function test_null_reference_is_kept(): void {
+        global $DB;
+        $this->family_tree();
+        $this->discover(['dctest_pa', 'dctest_kid'], 'dctest_pa', self::PORTABLE);
+
+        $empty = $this->row('dctest_kid', ['dctest_paid' => null]);
+        $dangling = $this->row('dctest_kid', ['dctest_paid' => 999999]);
+        [$rows] = $this->sweep(self::PORTABLE);
+
+        $this->assertSame(1, $rows);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $dangling]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $empty]));
+    }
+
+    /**
+     * A field whose values mostly match no parent is not taken for a reference: it is not recorded, and neither
+     * its old orphans nor the rows of a deleted parent are swept.
+     */
+    public function test_rejected_reference_is_never_swept(): void {
+        global $DB;
+        [$pa1, , $kid1] = $this->family_tree();
+        $rows = [];
+        for ($i = 0; $i < 150; $i++) {
+            $rows[] = (object) ['name' => 'l', 'dctest_paid' => $i < 100 ? 999999 : $pa1];
+        }
+        $DB->insert_records('dctest_loose', $rows);
+
+        $this->discover(['dctest_pa', 'dctest_kid', 'dctest_loose'], 'dctest_pa', self::PORTABLE);
+        $this->assertSame([['dctest_pa', 'dctest_kid', 'dctest_paid']], $this->references());
+        $this->assertSame(150, $DB->count_records('dctest_loose'));
+
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->sweep(self::PORTABLE);
+
+        // The control: the accepted reference is swept.
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertSame(150, $DB->count_records('dctest_loose'));
+    }
+
+    /**
+     * A field the database cannot compare with an id (here a char field on PostgreSQL) skips that reference only:
+     * the discovery goes on and records the next one.
+     */
+    public function test_type_mismatch_skips_reference(): void {
+        $this->family_tree();
+        $this->row('dctest_text', ['dctest_paid' => 'abc']);
+
+        $this->discover(['dctest_pa', 'dctest_text', 'dctest_kid'], 'dctest_pa', self::PORTABLE);
+
+        $this->assertSame([['dctest_pa', 'dctest_kid', 'dctest_paid']], $this->references());
+    }
+
+    /**
+     * A row orphaned by a reference later in the order is found by another pass: x is reached from pa first
+     * (pa -> x, x -> y), then from pb (pb -> x), so deleting pb orphans y only after x -> y was swept once.
+     */
+    public function test_late_orphan_found_by_another_pass(): void {
+        global $DB;
+        $pa = $this->row('dctest_pa');
+        $pb = $this->row('dctest_pb');
+        $x = $this->row('dctest_x', ['dctest_paid' => $pa, 'dctest_pbid' => $pb]);
+        $y = $this->row('dctest_y', ['dctest_xid' => $x]);
+
+        $names = ['dctest_pa', 'dctest_pb', 'dctest_x', 'dctest_y'];
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        $this->discover($names, 'dctest_pb', self::PORTABLE);
+        $this->assertSame([
+            ['dctest_pa', 'dctest_x', 'dctest_paid'],
+            ['dctest_x', 'dctest_y', 'dctest_xid'],
+            ['dctest_pb', 'dctest_x', 'dctest_pbid'],
+        ], $this->references());
+
+        $DB->delete_records('dctest_pb', ['id' => $pb]);
+        [$rows] = $this->sweep(self::PORTABLE);
+
+        $this->assertSame(2, $rows);
+        $this->assertFalse($DB->record_exists('dctest_x', ['id' => $x]));
+        $this->assertFalse($DB->record_exists('dctest_y', ['id' => $y]));
+    }
+
+    /**
+     * A dry run of the sweep counts and deletes nothing; the same sweep for real deletes.
+     */
+    public function test_dry_run_sweep_deletes_nothing(): void {
+        global $DB;
+        [$pa1, , $kid1, , $grand1] = $this->family_tree();
+        $this->discover(['dctest_pa', 'dctest_kid', 'dctest_grand'], 'dctest_pa', self::PORTABLE);
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+
+        clean::set_options(['dryrun' => true]);
+        [$rows, $output] = $this->sweep(self::PORTABLE);
+
+        $this->assertSame(1, $rows);
+        $this->assertStringContainsString('Would delete 1 rows of dctest_kid', $output);
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertTrue($DB->record_exists('dctest_grand', ['id' => $grand1]));
+
+        // The control: the real run deletes them.
+        clean::set_options(['dryrun' => false]);
+        [$rows] = $this->sweep(self::PORTABLE);
+        $this->assertSame(2, $rows);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertFalse($DB->record_exists('dctest_grand', ['id' => $grand1]));
+    }
+
+    /**
+     * A dry run of the discovery neither deletes old orphans nor records a reference; it counts the candidates.
+     */
+    public function test_dry_run_discovery_records_nothing(): void {
+        global $DB;
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $this->family_tree();
+        $orphan = $this->row('dctest_kid', ['dctest_paid' => 999999]);
+        $names = ['dctest_pa', 'dctest_kid', 'dctest_grand'];
+
+        clean::set_options(['dryrun' => true]);
+        $output = $this->discover($names, 'dctest_pa', self::PORTABLE);
+
+        $this->assertStringContainsString('Would check 2 references', $output);
+        $this->assertSame([], $this->references());
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $orphan]));
+
+        // The control: the real discovery, with a threshold of 0, deletes the old orphan and records.
+        $this->reset_cascade_state();
+        clean::set_options(['dryrun' => false]);
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        $this->assertCount(2, $this->references());
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $orphan]));
+    }
+
+    /**
+     * Run the discovery from grade_grades over the real grade_grades and assign tables, and return what it printed.
+     *
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return string
+     */
+    private function discover_gradebook(?string $dbfamily): string {
+        global $DB;
+        $installed = $DB->get_manager()->get_install_xml_schema();
+        $schema = new \xmldb_structure('dctest');
+        $schema->addTable($installed->getTable('grade_grades'));
+        $schema->addTable($installed->getTable('assign'));
+        ob_start();
+        try {
+            schema_add_cascade_delete::execute('grade_grades', $schema, $dbfamily);
+        } finally {
+            $output = ob_get_clean();
+        }
+        return $output;
+    }
+
+    /**
+     * An assignment whose maximum grade equals the id of a grade_grades row.
+     *
+     * @return array [int grade_grades id, int assign id]
+     */
+    private function assign_sharing_a_grade_id(): array {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $user = $generator->create_user();
+        $assign = $generator->create_module('assign', ['course' => $course->id]);
+        $item = $DB->get_record('grade_items', ['courseid' => $course->id, 'itemmodule' => 'assign'], '*', MUST_EXIST);
+        $gradeid = (int) $DB->insert_record('grade_grades', (object) ['itemid' => $item->id, 'userid' => $user->id]);
+        $DB->set_field('assign', 'grade', $gradeid, ['id' => $assign->id]);
+        return [$gradeid, (int) $assign->id];
+    }
+
+    /**
+     * A field named grade is not a reference to grade_grades: assign.grade is the maximum grade. The row of an
+     * assignment whose maximum grade equals the id of a deleted grade survives the sweep.
+     */
+    public function test_grade_field_is_not_a_reference_to_grade_grades(): void {
+        global $DB;
+        [$gradeid, $assignid] = $this->assign_sharing_a_grade_id();
+
+        $this->discover_gradebook(self::PORTABLE);
+
+        $this->assertNotContains(['grade_grades', 'assign', 'grade'], $this->references());
+        $DB->delete_records('grade_grades', ['id' => $gradeid]);
+        $this->sweep(self::PORTABLE);
+        $this->assertTrue($DB->record_exists('assign', ['id' => $assignid]));
+    }
+
+    /**
+     * On PostgreSQL no foreign key goes on assign.grade, so deleting the grade deletes no assignment.
+     */
+    public function test_postgres_adds_no_foreign_key_on_assign_grade(): void {
+        global $DB;
+        if ($DB->get_dbfamily() !== 'postgres') {
+            $this->markTestSkipped('The foreign keys are added on PostgreSQL only.');
+        }
+        [$gradeid, $assignid] = $this->assign_sharing_a_grade_id();
+
+        $this->discover_gradebook(null);
+
+        $this->assertSame(0, $this->foreign_keys('assign'));
+        $DB->delete_records('grade_grades', ['id' => $gradeid]);
+        $this->assertTrue($DB->record_exists('assign', ['id' => $assignid]));
+    }
+
+    /**
+     * A reference whose statements fail is reported and dropped; the other references are still swept.
+     */
+    public function test_sweep_error_skips_reference(): void {
+        global $DB;
+        [$pa1, , $kid1] = $this->family_tree();
+        $this->set_static('references', [
+            ['dctest_pa', 'dctest_no_such_table', 'dctest_paid'],
+            ['dctest_pa', 'dctest_kid', 'dctest_paid'],
+        ]);
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+
+        [$rows, $output] = $this->sweep(self::PORTABLE);
+
+        $this->assertSame(1, $rows);
+        $this->assertStringContainsString('ERROR: could not sweep dctest_no_such_table', $output);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+    }
+
+    /**
+     * The wash sweeps after a cleaner that needs the cascade deletes, through run_wash() itself.
+     */
+    public function test_run_wash_sweeps_after_a_cascade_cleaner(): void {
+        global $CFG, $DB;
+        [$pa1, , $kid1, $kid2] = $this->family_tree();
+
+        // The core references are taken as discovered, so the wash adds nothing to the core tables here.
+        $this->set_static('visited', ['user' => true, 'course' => true]);
+        $this->set_static('references', [['dctest_pa', 'dctest_kid', 'dctest_paid']]);
+        cascadeprobe::$table = 'dctest_pa';
+        cascadeprobe::$id = $pa1;
+
+        set_config('original_wwwroot', base64_encode('https://prod.example.com'));
+        $CFG->config_php_settings[lib::FLAG_KEY] = true;
+        if (file_exists("{$CFG->dataroot}/datacleaner/clean.log")) {
+            unlink("{$CFG->dataroot}/datacleaner/clean.log");
+        }
+
+        ob_start();
+        try {
+            clean::run_wash([(object) ['name' => 'datacleanercascadeprobe', 'sortorder' => 10]], []);
+        } finally {
+            ob_end_clean();
+            // A real run logs its context through debugging(), which this test does not assert.
+            $this->resetDebugging();
+            clean::set_options(['force' => false, 'reset' => false]);
+        }
+
+        $this->assertFalse($DB->record_exists('dctest_pa', ['id' => $pa1]));
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid2]));
     }
 }

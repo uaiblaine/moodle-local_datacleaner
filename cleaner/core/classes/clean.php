@@ -19,7 +19,8 @@ namespace cleaner_core;
 /**
  * Data cleaner class for core: empties a fixed list of core tables (sessions, events, adhoc tasks,
  * legacy messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*), removes the site's OAuth 2
- * credentials, disables the AI providers, SMS gateways and payment gateways and empties their configuration,
+ * credentials and the keys, tokens and client secrets of its own OAuth 2 server (purging every cache after them),
+ * disables the AI providers, SMS gateways and payment gateways and empties their configuration,
  * empties the LTI shared secrets and keys and deletes every user's lockout secret preference, empties the
  * messaging tables unless keepmessages is ticked, and can empty the MUC configuration directory ($CFG->dataroot/muc).
  *
@@ -90,6 +91,31 @@ class clean extends \local_datacleaner\clean {
     const NAMED_ROWS = [
         ['user_preferences', 'name', ['login_lockout_secret']],
     ];
+
+    /**
+     * Tables of the site's own OAuth 2 server (Moodle as authorisation server) emptied on every wash.
+     *
+     * Tokens, authorisation codes, consents and client secrets: a token identifier the copy holds names a row
+     * production also holds, and production checks a presented token only against that row's revoked flag, never
+     * its expiry. Refresh tokens go before the access tokens they name. The clients and their redirect URIs are
+     * configuration and stay; a kept client has no secret afterwards, so an administrator of the copy issues one.
+     */
+    const SERVER_TABLES = [
+        'oauth2_server_client_refresh_tokens',
+        'oauth2_server_client_access_tokens',
+        'oauth2_server_client_auth_codes',
+        'oauth2_server_client_granted_scopes',
+        'oauth2_server_client_secrets',
+    ];
+
+    /**
+     * Core config rows holding the OAuth 2 server's signing and encryption keys, deleted on every wash.
+     *
+     * Production verifies a token by its signature with no check bound to the site, so the copy's private key signs
+     * tokens production accepts. \core\oauth2\setup makes a fresh pair on first use once the rows and its cached
+     * copies are gone.
+     */
+    const SERVER_KEYS = ['oauth2_private_key', 'oauth2_encryption_key'];
 
     /**
      * Messaging rows removed unless keepmessages is ticked: [table, WHERE clause, '' for every row].
@@ -167,6 +193,7 @@ class clean extends \local_datacleaner\clean {
                 printf("\r   - %s: %d\n", $table, $DB->count_records($table));
             }
             self::clear_rows($tables, $keepmessages, true);
+            self::clear_oauth2_server($tables, true);
 
             if ($deletemucfile) {
                 // There's only one file here.
@@ -180,6 +207,7 @@ class clean extends \local_datacleaner\clean {
                 $DB->delete_records($table);
             }
             self::clear_rows($tables, $keepmessages, false);
+            self::clear_oauth2_server($tables, false);
 
             if ($deletemucfile) {
                 printf("%s\n", get_string('willdeletemuc', 'cleaner_core'));
@@ -300,5 +328,51 @@ class clean extends \local_datacleaner\clean {
                 $DB->delete_records_select($table, $select, $params);
             }
         }
+    }
+
+    /**
+     * Remove the keys, tokens, authorisation codes, consents and client secrets of the site's own OAuth 2 server,
+     * then purge every cache so that no node keeps a copy of the old keys; in a dry run print how many rows each
+     * table and the config would lose (counts only, never a value) and change nothing.
+     *
+     * The keys go through unset_config(), which also drops them from $CFG and core's config cache: a later read in
+     * the same process would otherwise get the old key back and write it to the cache files again. The purge runs
+     * on every real run, even with no key row left, because a copied dataroot carries the key files that
+     * \core\oauth2\setup reads before the config. purge_all_caches() empties $CFG->cachedir (shared) and this
+     * node's $CFG->localcachedir, and stamps localcachedirpurged, which makes every other node empty its own
+     * localcachedir the next time make_localcache_directory() runs there, before core reads a key file.
+     *
+     * A table the site does not have is skipped.
+     *
+     * @param array $tables The site's tables, from $DB->get_tables().
+     * @param bool $dryrun Whether to count instead of writing.
+     */
+    private static function clear_oauth2_server(array $tables, bool $dryrun): void {
+        global $DB;
+
+        printf("%s\n", get_string($dryrun ? 'wouldclearoauth2server' : 'willclearoauth2server', 'cleaner_core'));
+        foreach (self::SERVER_TABLES as $table) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            if ($dryrun) {
+                printf("   - %s: %d\n", $table, $DB->count_records($table));
+            } else {
+                $DB->delete_records($table);
+            }
+        }
+
+        foreach (self::SERVER_KEYS as $name) {
+            if ($dryrun) {
+                printf("   - config.%s: %d\n", $name, $DB->count_records('config', ['name' => $name]));
+            } else {
+                unset_config($name);
+            }
+        }
+
+        if ($dryrun) {
+            return;
+        }
+        purge_all_caches();
     }
 }
