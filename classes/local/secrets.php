@@ -114,8 +114,11 @@ class secrets {
         }
         // A password in the address may hold a slash or a colon (mysql://user:pa/ss@host), so it runs up to the at
         // sign. The user part stops at the first colon and both runs are possessive, so a long value without an at
-        // sign fails in linear time; the greedy form backtracked over every colon (quadratic).
-        if (self::matches('#[a-z][a-z0-9+.-]*+://[^@\s/:]*+:[^@\s]++@#i', $value)) {
+        // sign fails in linear time; the greedy form backtracked over every colon (quadratic). The scheme is read
+        // only from the start of its run of scheme characters (the lookbehind), so the run is scanned once and not
+        // again from each of its characters, which was quadratic without PCRE's JIT; the run may start with digits
+        // or signs before its first letter (-mysql://, 1db://), as any letter of it could start the scheme before.
+        if (self::matches('#(?<![a-z0-9+.-])[0-9+.-]*+[a-z][a-z0-9+.-]*+://[^@\s/:]*+:[^@\s]++@#i', $value)) {
             return true;
         }
         // The credential must hold a digit or a base64 sign, or be 16 characters long, so a label such as

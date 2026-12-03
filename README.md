@@ -251,7 +251,11 @@ Enable this sub-plugin to clean core configuration settings. It also removes the
 tokens and blanks the system account refresh tokens and the OAuth 2 issuers' client secrets (reconnect the
 OAuth 2 services on the copy), disables the AI providers, SMS gateways and payment gateways and empties their
 configuration, empties the LTI shared secrets and consumer keys (tool types, activities, tool proxies,
-enrol_lti tools and consumers) and deletes every user's login lockout secret (re-enter those keys on the copy), and, unless "Keep messages and notifications" is on, empties messages,
+enrol_lti tools, consumers and the LTI 1.1 secret kept per enrolled user) and deletes every user's login lockout
+secret (re-enter those keys on the copy), replaces the LTI 1.3 signing keys of the External tool activity and of
+Publish as LTI tool (`privatekey`/`kid` of `mod_lti`, `lti_13_privatekey`/`lti_13_kid` of `enrol_lti`) with new ones,
+so partners that trust production's public key reject what the copy signs, and, unless "Keep messages and
+notifications" is on, empties messages,
 notifications and individual and self conversations (a group's conversation keeps its members). It always
 removes the secrets of the site's own OAuth 2 server (Moodle as authorisation server): the signing and
 encryption keys (`oauth2_private_key` and `oauth2_encryption_key` in `{config}`) and every row of

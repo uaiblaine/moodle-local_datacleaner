@@ -94,6 +94,10 @@ final class secrets_test extends advanced_testcase {
             'url password' => ['mysql://user:s3cr3t@db.example.com/moodle', true],
             'url password with slash' => ['mysql://u:pa/ss@h', true],
             'url password with colon' => ['ldaps://admin:pa:ss@ldap.example.com', true],
+            'url password after text' => ['x mysql://u:p@h', true],
+            'url password after a scheme sign' => ['-mysql://u:p@h', true],
+            'url password, scheme after digits' => ['1db://u:p@h', true],
+            'url password after a jdbc prefix' => ['jdbc:mysql://u:p@h', true],
             'long token' => ['Abcdef0123456789Abcdef0123456789', true],
             'pem with digits' => ["-----BEGIN X509 CERTIFICATE-----\nMIIB\n-----END X509 CERTIFICATE-----", true],
             'pem with hash' => ['-----BEGIN PKCS#8 PRIVATE KEY-----', true],
@@ -149,6 +153,31 @@ final class secrets_test extends advanced_testcase {
             $this->assertFalse($secret);
             $this->assertLessThan(1.0, $elapsed);
         }
+    }
+
+    /**
+     * A long run of scheme characters with no password in its address is decided in linear time with PCRE's JIT
+     * off, where an unanchored scheme was scanned again from each of its characters (7.5 s for 240,000 of them).
+     *
+     * A pattern compiled once keeps its JIT code, so the test runs in a process of its own, where looks_secret()
+     * compiles its patterns after the JIT is switched off.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function test_looks_secret_long_scheme_is_linear_without_jit(): void {
+        $value = str_repeat('ab1', 80000) . '://u:p @';
+        $jit = ini_set('pcre.jit', '0');
+        try {
+            $start = microtime(true);
+            $secret = secrets::looks_secret($value);
+            $elapsed = microtime(true) - $start;
+        } finally {
+            ini_set('pcre.jit', (string) $jit);
+        }
+
+        $this->assertFalse($secret);
+        $this->assertLessThan(1.0, $elapsed);
+        // Control: the same run of scheme characters before a password is still one.
+        $this->assertTrue(secrets::looks_secret(str_repeat('ab1', 80000) . '://u:p@h'));
     }
 
     /**

@@ -32,6 +32,7 @@ $string['keepmessages_desc'] = 'Define se a limpeza deixa as mensagens, as conve
 * Em ambos os casos, os tokens de acesso OAuth 2 do site, os tokens de atualização das contas de sistema e os segredos de cliente OAuth 2 são removidos, e um administrador da cópia conecta de novo os serviços OAuth 2.
 * Em ambos os casos, os provedores de IA, os gateways de SMS e os gateways de pagamento são desativados e têm a configuração esvaziada, e os segredos compartilhados do LTI são esvaziados; um administrador da cópia informa as chaves e ativa tudo de novo.
 * Em ambos os casos, o servidor OAuth 2 do próprio site perde as chaves de assinatura e de criptografia, os tokens, os códigos de autorização, os consentimentos e os segredos de cliente, e todos os caches são limpos para que nenhum nó web guarde as chaves antigas. O núcleo cria chaves novas no primeiro uso; os clientes registrados ficam, e um administrador da cópia emite um segredo novo para cada um.
+* Em ambos os casos, as chaves de assinatura do LTI 1.3 da atividade Ferramenta externa e do método de inscrição Publicar como ferramenta LTI são substituídas por chaves novas, e uma requisição assinada na cópia não é aceita com as chaves da produção; um parceiro LTI 1.3 da cópia lê a chave pública nova no endereço do conjunto de chaves da cópia.
 
 **Exemplo**: deixe desmarcado em qualquer cópia usada por pessoas de fora da equipe de produção; marque só para reproduzir um problema de mensagens numa cópia tão restrita quanto a produção.';
 $string['messageskept'] = 'As mensagens, as conversas e as notificações foram mantidas.';
@@ -42,10 +43,12 @@ $string['willclearmessages'] = 'Esvaziará as mensagens, as conversas e as notif
 $string['willclearoauth2server'] = 'Removerá as chaves, os tokens, os códigos de autorização, os consentimentos e os segredos de cliente do servidor OAuth 2 deste site, e limpará todos os caches.';
 $string['willclearsecrets'] = 'Removerá os tokens OAuth 2 e os segredos de cliente do site.';
 $string['willdeletemuc'] = 'Excluirá o arquivo MUC.';
+$string['willrenewltikeys'] = 'Substituirá as chaves de assinatura do LTI 1.3 da atividade Ferramenta externa e do método de inscrição Publicar como ferramenta LTI por chaves novas.';
 $string['willtruncatetables'] = 'Esvaziará {$a} tabelas.';
 $string['wouldclearintegrations'] = 'Desativaria estes provedores de IA, gateways de SMS e gateways de pagamento e esvaziaria a configuração deles, e esvaziaria estes segredos compartilhados do LTI:';
 $string['wouldclearmessages'] = 'Removeria estas mensagens, conversas e notificações:';
 $string['wouldclearoauth2server'] = 'Removeria estas chaves e linhas do servidor OAuth 2 deste site, e limparia todos os caches:';
 $string['wouldclearsecrets'] = 'Removeria ou esvaziaria estas credenciais OAuth 2:';
 $string['woulddeletemuc'] = 'Excluiria o arquivo MUC.';
+$string['wouldrenewltikeys'] = 'Substituiria estas chaves de assinatura do LTI 1.3 por chaves novas:';
 $string['wouldtruncatetables'] = 'Esvaziaria {$a} tabelas.';

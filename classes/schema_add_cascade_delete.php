@@ -51,7 +51,7 @@ class schema_add_cascade_delete extends clean {
     protected static $unrelated = [];
 
     /**
-     * Parent tables {@see execute()} has processed in this request, as keys.
+     * Parent tables {@see execute()} has processed in this wash, as keys; {@see reset()} empties it.
      *
      * @var array
      */
@@ -385,8 +385,8 @@ class schema_add_cascade_delete extends clean {
     /**
      * Check a reference and record it for {@see sweep()}, on a database that gets no foreign keys.
      *
-     * A statement the database refuses (a char field named like a reference, a missing table) skips this
-     * reference only, whatever the error: the error texts differ between databases, so none is read.
+     * A statement the database refuses (a table the schema names and the database lacks, before an upgrade) skips
+     * this reference only, whatever the error: the error texts differ between databases, so none is read.
      *
      * @param string $parent The parent table.
      * @param string $tablename The child table.
@@ -467,6 +467,24 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
+     * Forget the discovery of an earlier wash of this process: the tables visited, the references recorded and
+     * the counters. The statements {@see revert()} runs stay: they belong to the foreign keys already added.
+     *
+     * {@see clean::run_wash()} calls it before and after every wash; the two top-level calls of one wash
+     * (user, then course) share the visited tables, so {@see execute()} never calls it.
+     *
+     * @return void
+     */
+    public static function reset(): void {
+        self::$unrelated = [];
+        self::$visited = [];
+        self::$references = [];
+        self::$depth = 0;
+        self::$numindices = 0;
+        self::$numcascadedeletes = 0;
+    }
+
+    /**
      * Add cascade deletes from $parent to every table with a field that looks like a reference to it,
      * then recurse into those tables. Each table is visited once per request.
      *
@@ -538,6 +556,13 @@ class schema_add_cascade_delete extends clean {
             }
             $fields = $table->getFields();
             foreach ($fields as $field) {
+                // Only an integer field can hold an id. MySQL and MariaDB turn a text value into a number
+                // without an error ('abc' is 0, '1 - Intro' is 1), so a text column named like a reference would
+                // be qualified, swept and, with a mismatch threshold of 0, emptied by the check itself;
+                // PostgreSQL refuses the comparison, which only cost a failing statement. Skipped everywhere.
+                if ($field->getType() != XMLDB_TYPE_INTEGER) {
+                    continue;
+                }
                 $fieldname = $field->getName();
                 $willuse = self::will_use_table($checks, $fieldname);
 

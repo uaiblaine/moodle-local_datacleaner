@@ -130,10 +130,10 @@ final class execute_sql_test extends advanced_testcase {
                 'SELECT "col" FROM {config} WHERE a = ?',
                 'SELECT "col" FROM {config} WHERE a = ?',
             ],
-            'dollar after a multibyte letter' => [
+            'dollar after a multibyte letter runs on the name' => [
                 'postgres',
-                "SELECT \xc3\xa9\$a\$ secret \$a\$",
-                "SELECT \xc3\xa9\$a\$[hidden]\$a\$",
+                "SELECT \xc3\xa9\$a\$ secret",
+                "SELECT \xc3\xa9\$a\$ secret",
             ],
             'dollar after an ascii letter is no quote' => ['postgres', 'SELECT e$a$ secret', 'SELECT e$a$ secret'],
             'postgres parameter is not a quote' => ['postgres', 'SELECT $1, a$b$c', 'SELECT $1, a$b$c'],
@@ -145,7 +145,51 @@ final class execute_sql_test extends advanced_testcase {
             'mysql unclosed' => ['mysql', 'SELECT "p4ss', 'SELECT "[hidden]"'],
             'mysql backtick name' => ['mysql', "SELECT \x60a\x60 FROM t WHERE b = ?", "SELECT \x60a\x60 FROM t WHERE b = ?"],
             'mysql dollar text' => ['mysql', 'SELECT $$ x $$', 'SELECT $$ x $$'],
+            'mysql backtick name holding a double quote' => [
+                'mysql',
+                "UPDATE t SET \x60col\"a\x60 = \"S3cret\" WHERE b = ?",
+                "UPDATE t SET \x60col\"a\x60 = \"[hidden]\" WHERE b = ?",
+            ],
+            'mysql double quote inside dollar text' => ['mysql', 'SELECT $$ "S3cret" $$', 'SELECT $$ "[hidden]" $$'],
+            'postgres name holding dollars' => [
+                'postgres',
+                'UPDATE t SET "$$col" = $$S3cret$$ WHERE b = ?',
+                'UPDATE t SET "$$col" = $$[hidden]$$ WHERE b = ?',
+            ],
+            'postgres name holding a tag' => ['postgres', 'SELECT "a$q$b", $q$S3cret$q$', 'SELECT "a$q$b", $q$[hidden]$q$'],
+            'postgres double quote inside a body' => ['postgres', 'SELECT $$ "x" S3cret $$', 'SELECT $$[hidden]$$'],
+            'other family copies names' => ['mssql', 'SELECT "a" FROM t WHERE b = ?', 'SELECT "a" FROM t WHERE b = ?'],
+            'single-quoted literal passed as is' => ['postgres', "SELECT 'S3cret', E'p\\'4ss'", "SELECT '[hidden]', '[hidden]'"],
+            'mysql single-quoted literal passed as is' => ['mysql', "SELECT 'S3c\\'ret'", "SELECT '[hidden]'"],
+            'fail closed: postgres name left open' => ['postgres', 'SELECT "$$x = $$S3cret$$', '[hidden]'],
+            'fail closed: mysql backtick left open' => ['mysql', "SELECT \x60a = \"S3cret\"", '[hidden]'],
+            'fail closed: postgres backtick is no name' => ['postgres', "SELECT \x60x\x60, \$\$S3cret\$\$", '[hidden]'],
+            'fail closed: mysql comment read anew' => ['mysql', 'SELECT 1-- "S3cret"', '[hidden]'],
+            'fail closed: mysql executable comment' => ['mysql', 'SELECT 1 /*! "S3cret" */', '[hidden]'],
         ];
+    }
+
+    /**
+     * A megabyte of SQL is masked in one linear pass, with no regular expression that can fail on it: an unclosed
+     * string or body, and many names holding the other quote, each decided in well under two seconds.
+     */
+    public function test_loggable_statement_is_linear_on_large_input(): void {
+        $units = 1 << 16;
+        $cases = [
+            ['mysql', 'SELECT "' . str_repeat('a', 1 << 20), 'SELECT "[hidden]"'],
+            ['mysql', 'SELECT "' . str_repeat('\\a', 1 << 19), 'SELECT "[hidden]"'],
+            ['postgres', 'SELECT $$' . str_repeat('a', 1 << 20), 'SELECT $$[hidden]$$'],
+            ['postgres', str_repeat('"$$x" = $$S3cret$$, ', $units), str_repeat('"$$x" = $$[hidden]$$, ', $units)],
+            ['mysql', str_repeat("\x60c\"\x60 = \"S3cret\", ", $units), str_repeat("\x60c\"\x60 = \"[hidden]\", ", $units)],
+        ];
+        foreach ($cases as [$family, $statement, $expected]) {
+            $start = microtime(true);
+            $logged = clean::loggable_statement($statement, $family);
+            $elapsed = microtime(true) - $start;
+
+            $this->assertSame($expected, $logged, $family);
+            $this->assertLessThan(2.0, $elapsed, $family);
+        }
     }
 
     /**

@@ -21,7 +21,8 @@ namespace cleaner_core;
  * legacy messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*), removes the site's OAuth 2
  * credentials and the keys, tokens and client secrets of its own OAuth 2 server (purging every cache after them),
  * disables the AI providers, SMS gateways and payment gateways and empties their configuration,
- * empties the LTI shared secrets and keys and deletes every user's lockout secret preference, empties the
+ * empties the LTI shared secrets and keys, replaces the LTI 1.3 signing keys of mod_lti and enrol_lti with new ones,
+ * deletes every user's lockout secret preference, empties the
  * messaging tables unless keepmessages is ticked, and can empty the MUC configuration directory ($CFG->dataroot/muc).
  *
  * @package    cleaner_core
@@ -68,7 +69,8 @@ class clean extends \local_datacleaner\clean {
      * mod_lti keeps the secret and consumer key of a tool type as the 'password' and 'resourcekey' rows of
      * lti_types_config, and those of a manually configured activity in lti.password and lti.resourcekey; a tool
      * proxy (lti_tool_proxies.secret) and the tool and consumer of enrol_lti (enrol_lti_tools.secret,
-     * enrol_lti_lti2_consumer.secret, whose column is NOT NULL) keep their own. Every column is emptied with ''
+     * enrol_lti_lti2_consumer.secret, whose column is NOT NULL) keep their own, and so does each enrolled user
+     * of a tool (enrol_lti_users.consumersecret, the LTI 1.1 secret kept for grade sync). Every column is emptied with ''
      * (core 5.3 install.xml: lti_types_config.value is NOT NULL text, the others accept NULL or ''). The
      * consumer key of enrol_lti is the tool's public identifier and stays.
      */
@@ -79,6 +81,7 @@ class clean extends \local_datacleaner\clean {
         ['lti_tool_proxies', 'secret', null, []],
         ['enrol_lti_tools', 'secret', null, []],
         ['enrol_lti_lti2_consumer', 'secret', null, []],
+        ['enrol_lti_users', 'consumersecret', null, []],
     ];
 
     /**
@@ -116,6 +119,21 @@ class clean extends \local_datacleaner\clean {
      * copies are gone.
      */
     const SERVER_KEYS = ['oauth2_private_key', 'oauth2_encryption_key'];
+
+    /**
+     * LTI 1.3 signing key pairs replaced on every wash: [plugin, private key setting, key id setting, file in the
+     * plugin's directory, core function that makes a new pair when the private key (mod_lti) or the key id
+     * (enrol_lti) is empty].
+     *
+     * mod_lti signs the launches and service requests of the platform with its pair, and enrol_lti (Publish as LTI
+     * tool, LTI Advantage) signs those of the tool; a partner verifies them with the public key it fetched from
+     * production's key set, so the copy's private key would sign messages they accept as production's. Core makes a
+     * pair only on install and from the tool type form, so the wash makes the new one itself.
+     */
+    const LTI_SIGNING_KEYS = [
+        ['mod_lti', 'privatekey', 'kid', 'upgradelib.php', 'mod_lti_verify_private_key'],
+        ['enrol_lti', 'lti_13_privatekey', 'lti_13_kid', 'upgradelib.php', 'enrol_lti_verify_private_key'],
+    ];
 
     /**
      * Messaging rows removed unless keepmessages is ticked: [table, WHERE clause, '' for every row].
@@ -193,6 +211,7 @@ class clean extends \local_datacleaner\clean {
                 printf("\r   - %s: %d\n", $table, $DB->count_records($table));
             }
             self::clear_rows($tables, $keepmessages, true);
+            self::renew_lti_keys(true);
             self::clear_oauth2_server($tables, true);
 
             if ($deletemucfile) {
@@ -207,6 +226,7 @@ class clean extends \local_datacleaner\clean {
                 $DB->delete_records($table);
             }
             self::clear_rows($tables, $keepmessages, false);
+            self::renew_lti_keys(false);
             self::clear_oauth2_server($tables, false);
 
             if ($deletemucfile) {
@@ -326,6 +346,46 @@ class clean extends \local_datacleaner\clean {
                 printf("   - %s.%s: %d\n", $table, $namecolumn, $DB->count_records_select($table, $select, $params));
             } else {
                 $DB->delete_records_select($table, $select, $params);
+            }
+        }
+    }
+
+    /**
+     * Replace the LTI 1.3 signing key pairs of {@see LTI_SIGNING_KEYS} with new ones; in a dry run print how many
+     * rows would be replaced (counts only, never a key or key id) and change nothing.
+     *
+     * Both rows of a pair go through unset_config(), which also drops them from core's config cache, then core's own
+     * function makes the new pair, so the copy never signs with production's key, not even for a moment between the
+     * wash and the first launch. A plugin the site has not installed is skipped. When openssl cannot make a key,
+     * core's warning is printed and the pair stays empty: LTI 1.3 then refuses to sign until an administrator fixes
+     * openssl, which is the safe side.
+     *
+     * @param bool $dryrun Whether to count instead of writing.
+     */
+    private static function renew_lti_keys(bool $dryrun): void {
+        global $DB;
+
+        printf("%s\n", get_string($dryrun ? 'wouldrenewltikeys' : 'willrenewltikeys', 'cleaner_core'));
+        foreach (self::LTI_SIGNING_KEYS as [$plugin, $keyname, $kidname, $file, $function]) {
+            $directory = \core_component::get_component_directory($plugin);
+            if ($directory === null || get_config($plugin, 'version') === false) {
+                continue;
+            }
+            foreach ([$keyname, $kidname] as $name) {
+                if ($dryrun) {
+                    $count = $DB->count_records('config_plugins', ['plugin' => $plugin, 'name' => $name]);
+                    printf("   - %s.%s: %d\n", $plugin, $name, $count);
+                } else {
+                    unset_config($name, $plugin);
+                }
+            }
+            if ($dryrun) {
+                continue;
+            }
+            require_once($directory . '/' . $file);
+            $warning = $function();
+            if ($warning !== '') {
+                printf("   - %s: %s\n", $plugin, $warning);
             }
         }
     }

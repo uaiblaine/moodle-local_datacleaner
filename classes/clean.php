@@ -42,8 +42,8 @@ abstract class clean {
     /** @var int Seconds a wash lock lives before a lock factory with expiry may reclaim it (a week). */
     const WASH_LOCK_LIFETIME = 604800;
 
-    /** @var string Bracket body of the characters after which a `$` runs on an identifier and opens no dollar quote. */
-    const DOLLAR_QUOTE_PREVIOUS = 'A-Za-z0-9_$';
+    /** @var string The ASCII characters after which a `$` runs on an identifier (the bytes \x80-\xff do too). */
+    const DOLLAR_QUOTE_PREVIOUS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$';
 
     /**
      * Time of the last status line of each running task, keyed by task name.
@@ -517,31 +517,51 @@ abstract class clean {
      * A statement from {@see split_sql()} as it may be printed or logged: the text that parser copies unbound
      * and that can hold a value is replaced with a marker.
      *
-     * Single-quoted literals are already bound parameters. What stays is a PostgreSQL dollar-quoted body
-     * (`$$ ... $$`, `$tag$ ... $tag$`, a string whatever it holds) and, on MySQL and MariaDB, a double-quoted
-     * string. A double-quoted name on PostgreSQL is an identifier and stays. Only the logged copy changes; the
-     * statement that runs is the one split_sql() returned.
+     * Single-quoted literals are already bound parameters in split_sql()'s output; one read here (a caller that passes
+     * other text) becomes `'[hidden]'` all the same. What stays is a PostgreSQL dollar-quoted body (`$$ ... $$`,
+     * `$tag$ ... $tag$`, a string whatever it holds), which becomes `$tag$[hidden]$tag$`, and on MySQL and MariaDB a
+     * double-quoted string, which becomes `"[hidden]"`; an unclosed
+     * one runs to the end, as split_sql() copies it. Names (double-quoted on PostgreSQL, backtick-quoted on MySQL)
+     * are copied whole, so a quote or a dollar inside one never opens a string. The statement is read once, by
+     * {@see sql_tokens()}, the reader split_sql() uses, with no regular expression that could fail on a long value.
+     *
+     * Fails closed: the whole statement is [hidden] when its reading may not be the database's, that is when it
+     * holds a name, literal or block comment left open, a backtick-quoted name off MySQL, any comment (split_sql()
+     * drops every comment, so one here was not one when the SQL was split), or when the reading throws. Only the
+     * logged copy changes; the statement that runs is the one split_sql() returned.
      *
      * @param string $statement One statement from {@see split_sql()}.
      * @param string|null $dbfamily The database family; the site's when null.
-     * @return string The statement with those bodies replaced by [hidden].
+     * @return string The statement with those bodies replaced by [hidden], or [hidden] alone.
      */
     public static function loggable_statement(string $statement, ?string $dbfamily = null): string {
         global $DB;
 
         $dbfamily ??= $DB->get_dbfamily();
-        if ($dbfamily === 'postgres') {
-            // An unclosed body runs to the end, as split_sql() copies it.
-            return preg_replace_callback(
-                '/(?<![' . self::DOLLAR_QUOTE_PREVIOUS . '])\$([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*|)\$.*?(?:\$\1\$|\z)/s',
-                fn($m) => '$' . $m[1] . '$[hidden]$' . $m[1] . '$',
-                $statement
-            );
+        $mysql = $dbfamily === 'mysql';
+        $copy = '';
+        try {
+            foreach (self::sql_tokens($statement, $dbfamily) as [$kind, $start, $end, $closed, $value]) {
+                $text = substr($statement, $start, $end - $start);
+                if ($kind === self::SQL_DOLLAR) {
+                    $copy .= '$' . $value . '$' . self::LOG_HIDDEN . '$' . $value . '$';
+                } else if ($kind === self::SQL_LITERAL && $closed) {
+                    $copy .= "'" . self::LOG_HIDDEN . "'";
+                } else if ($kind === self::SQL_QUOTED && $mysql && $text[0] === '"') {
+                    $copy .= '"' . self::LOG_HIDDEN . '"';
+                } else if (
+                    !$closed || $kind === self::SQL_LINE_COMMENT || $kind === self::SQL_BLOCK_COMMENT
+                    || ($kind === self::SQL_QUOTED && !$mysql && $text[0] === "\x60")
+                ) {
+                    return self::LOG_HIDDEN;
+                } else {
+                    $copy .= $text;
+                }
+            }
+        } catch (\Throwable $e) {
+            return self::LOG_HIDDEN;
         }
-        if ($dbfamily === 'mysql') {
-            return preg_replace('/"(?:[^"\\\\]|\\\\.|"")*(?:"|\z)/s', '"[hidden]"', $statement);
-        }
-        return $statement;
+        return $copy;
     }
 
     /**
@@ -605,45 +625,127 @@ abstract class clean {
         global $DB;
 
         $dbfamily ??= $DB->get_dbfamily();
-        $mysql = $dbfamily === 'mysql';
-        $postgres = $dbfamily === 'postgres';
         $statements = [];
         $current = '';
         $params = [];
+
+        foreach (self::sql_tokens($sql, $dbfamily) as [$kind, $start, $end, , $value]) {
+            if ($kind === self::SQL_END) {
+                if (trim($current) !== '') {
+                    $statements[] = [trim($current), $params];
+                }
+                $current = '';
+                $params = [];
+            } else if ($kind === self::SQL_LITERAL) {
+                $current .= '?';
+                $params[] = $value;
+            } else if ($kind === self::SQL_BLOCK_COMMENT && $dbfamily === 'mysql' && str_ends_with($current, '-')) {
+                // On MySQL and MariaDB `--` opens a comment only before white space: the space that replaces a
+                // dropped comment would turn `1--/**/ x` into a comment, so after a dash the comment stays as written.
+                $current .= substr($sql, $start, $end - $start);
+            } else if ($kind === self::SQL_BLOCK_COMMENT) {
+                // A block comment is dropped and leaves a space, so the words around it do not join.
+                $current .= ' ';
+            } else if ($kind !== self::SQL_LINE_COMMENT) {
+                // A line comment is dropped; the line end after it stays, as code.
+                $current .= substr($sql, $start, $end - $start);
+            }
+        }
+        if (trim($current) !== '') {
+            $statements[] = [trim($current), $params];
+        }
+
+        return $statements;
+    }
+
+    /** @var string What the log prints instead of text it hides, see {@see loggable_statement()}. */
+    const LOG_HIDDEN = '[hidden]';
+
+    /** @var string Token of {@see sql_tokens()}: code outside every quote and comment. */
+    private const SQL_CODE = 'code';
+
+    /** @var string Token of {@see sql_tokens()}: a `--` (or MySQL `#`) comment, up to the line end it leaves. */
+    private const SQL_LINE_COMMENT = 'linecomment';
+
+    /** @var string Token of {@see sql_tokens()}: a block comment. */
+    private const SQL_BLOCK_COMMENT = 'blockcomment';
+
+    /** @var string Token of {@see sql_tokens()}: a single-quoted literal, with the E of a PostgreSQL E'...'. */
+    private const SQL_LITERAL = 'literal';
+
+    /** @var string Token of {@see sql_tokens()}: a double-quoted or backtick-quoted text. */
+    private const SQL_QUOTED = 'quoted';
+
+    /** @var string Token of {@see sql_tokens()}: a PostgreSQL dollar-quoted text, its quotes included. */
+    private const SQL_DOLLAR = 'dollar';
+
+    /** @var string Token of {@see sql_tokens()}: the semicolon that ends a statement. */
+    private const SQL_END = 'end';
+
+    /**
+     * Read SQL once, left to right, into tokens: the one lexer of {@see split_sql()} and {@see loggable_statement()},
+     * so the statement that runs and its logged copy are read by the same rules.
+     *
+     * Each token is [kind, start, end, closed, value]: one of the SQL_* kinds, its byte offsets in $sql (end
+     * exclusive), whether it ends before the input does, and for a literal the value it holds or for a dollar
+     * quote its tag (`q` for `$q$`, empty for `$$`). The tokens cover the input in order, with no gap and no
+     * overlap. Every character is visited a bounded number of times and no regular expression runs, so the time is
+     * linear in the length and nothing can fail on a long input. The rules are those {@see split_sql()} lists.
+     *
+     * Context the rules read (what the statement holds before a `$` or an E) is what split_sql() builds: a block
+     * comment counts as a space, a literal as its `?`, a line comment as nothing, and a statement starts empty.
+     *
+     * @param string $sql The SQL.
+     * @param string $dbfamily The database family ('mysql', 'postgres', ...).
+     * @return \Generator Of [string kind, int start, int end, bool closed, string value].
+     * @throws \moodle_exception error:sqlversioncomment for a MySQL executable comment on MySQL and MariaDB.
+     */
+    private static function sql_tokens(string $sql, string $dbfamily): \Generator {
+        $mysql = $dbfamily === 'mysql';
+        $postgres = $dbfamily === 'postgres';
         $length = strlen($sql);
+        // The start of the code not yielded yet, and the character the statement holds before it ('' at its start).
+        $code = 0;
+        $last = '';
 
         for ($i = 0; $i < $length; $i++) {
+            // Code runs on to the next character that can open a token.
+            $i += strcspn($sql, "-#/'\"\x60\$;", $i);
+            if ($i >= $length) {
+                break;
+            }
             $char = $sql[$i];
             $next = $i + 1 < $length ? $sql[$i + 1] : '';
+            $token = null;
 
             // A line comment runs to the end of the line, which stays.
             $dashes = $char === '-' && $next === '-'
                 && (!$mysql || $i + 2 >= $length || $sql[$i + 2] === ' ' || ctype_cntrl($sql[$i + 2]));
             if ($dashes || ($mysql && $char === '#')) {
                 $end = strpos($sql, "\n", $i);
-                $i = $end === false ? $length : $end - 1;
-                continue;
+                $token = [self::SQL_LINE_COMMENT, $i, $end === false ? $length : $end, true, ''];
             }
 
-            // A block comment is dropped and leaves a space, so the words around it do not join.
             if ($char === '/' && $next === '*') {
                 // MySQL and MariaDB run the body of an executable comment, which dropping it would hide.
-                if ($mysql && preg_match('/\G\/\*M?!/', $sql, $unused, 0, $i)) {
+                $executable = substr($sql, $i + 2, 1) === '!' || substr($sql, $i + 2, 2) === 'M!';
+                if ($mysql && $executable) {
                     throw new \moodle_exception('error:sqlversioncomment', 'local_datacleaner');
                 }
-                $i = self::block_comment_end($sql, $i, $postgres);
-                $current .= ' ';
-                continue;
+                $close = self::block_comment_end($sql, $i, $postgres);
+                $token = [self::SQL_BLOCK_COMMENT, $i, $close === null ? $length : $close + 1, $close !== null, ''];
             }
 
             if ($char === "'") {
-                // PostgreSQL's E'...' takes backslash escapes; the E leaves the statement with its literal.
+                // PostgreSQL's E'...' takes backslash escapes; the E goes with the literal.
                 $escaped = $mysql;
-                if ($postgres && preg_match('/(?:^|[^A-Za-z0-9_$\x80-\xff])[Ee]$/', $current)) {
+                $start = $i;
+                if ($postgres && self::opens_escape_string($sql, $i, $code, $last)) {
                     $escaped = true;
-                    $current = substr($current, 0, -1);
+                    $start = $i - 1;
                 }
                 $value = '';
+                $closed = false;
                 for ($i++; $i < $length; $i++) {
                     if ($escaped && $sql[$i] === '\\' && $i + 1 < $length) {
                         $i++;
@@ -656,78 +758,145 @@ abstract class clean {
                             $i++;
                             continue;
                         }
+                        $closed = true;
                         break;
                     }
                     $value .= $sql[$i];
                 }
-                $current .= '?';
-                $params[] = $value;
-                continue;
+                $token = [self::SQL_LITERAL, $start, $closed ? $i + 1 : $length, $closed, $value];
             }
 
             if ($char === '"' || $char === "\x60") {
-                $current .= $char;
+                $start = $i;
+                $closed = false;
                 for ($i++; $i < $length; $i++) {
-                    $current .= $sql[$i];
                     if ($mysql && $char === '"' && $sql[$i] === '\\' && $i + 1 < $length) {
                         $i++;
-                        $current .= $sql[$i];
                         continue;
                     }
                     if ($sql[$i] === $char) {
                         if ($i + 1 < $length && $sql[$i + 1] === $char) {
                             $i++;
-                            $current .= $char;
                             continue;
                         }
+                        $closed = true;
                         break;
                     }
                 }
-                continue;
+                $token = [self::SQL_QUOTED, $start, $closed ? $i + 1 : $length, $closed, ''];
             }
 
             // A dollar quote opens only where an identifier does not run on ($1 and a$b$c are not one).
-            if (
-                $postgres && $char === '$'
-                && ($current === '' || !preg_match('/[' . self::DOLLAR_QUOTE_PREVIOUS . ']/', substr($current, -1)))
-                && preg_match('/\G\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$/', $sql, $tag, 0, $i)
-            ) {
-                $end = strpos($sql, $tag[0], $i + strlen($tag[0]));
-                $stop = $end === false ? $length : $end + strlen($tag[0]);
-                $current .= substr($sql, $i, $stop - $i);
-                $i = $stop - 1;
-                continue;
+            $tag = null;
+            if ($postgres && $char === '$' && !self::runs_on_name($i > $code ? $sql[$i - 1] : $last)) {
+                $tag = self::dollar_tag($sql, $i);
+            }
+            if ($tag !== null) {
+                $quote = '$' . $tag . '$';
+                $close = strpos($sql, $quote, $i + strlen($quote));
+                $end = $close === false ? $length : $close + strlen($quote);
+                $token = [self::SQL_DOLLAR, $i, $end, $close !== false, $tag];
             }
 
             if ($char === ';') {
-                if (trim($current) !== '') {
-                    $statements[] = [trim($current), $params];
-                }
-                $current = '';
-                $params = [];
+                $token = [self::SQL_END, $i, $i + 1, true, ''];
+            }
+
+            if ($token === null) {
+                // A character that opens nothing here (a lone dash, slash or dollar) is code.
                 continue;
             }
-            $current .= $char;
+            [$kind, $start, $end] = $token;
+            if ($start > $code) {
+                yield [self::SQL_CODE, $code, $start, true, ''];
+            }
+            yield $token;
+            // What split_sql() appends for the token; a line comment appends nothing, and the line end after it is code.
+            if ($kind === self::SQL_BLOCK_COMMENT) {
+                $last = ' ';
+            } else if ($kind === self::SQL_LITERAL) {
+                $last = '?';
+            } else if ($kind === self::SQL_END) {
+                $last = '';
+            } else if ($kind !== self::SQL_LINE_COMMENT) {
+                $last = $sql[$end - 1];
+            }
+            $code = $end;
+            $i = $end - 1;
         }
-        if (trim($current) !== '') {
-            $statements[] = [trim($current), $params];
+        if ($length > $code) {
+            yield [self::SQL_CODE, $code, $length, true, ''];
         }
+    }
 
-        return $statements;
+    /**
+     * Does the character run on an identifier, so that a `$` after it opens no dollar quote (or an E before a quote
+     * is no escape-string prefix)?
+     *
+     * The bytes \x80-\xff count: PostgreSQL identifiers may hold them, so `\xc3\xa9$a$` is one name.
+     *
+     * @param string $char One character, or '' at the start of a statement.
+     * @return bool
+     */
+    private static function runs_on_name(string $char): bool {
+        if ($char === '') {
+            return false;
+        }
+        return strpos(self::DOLLAR_QUOTE_PREVIOUS, $char) !== false || ord($char) >= 0x80;
+    }
+
+    /**
+     * Does the single quote at $quote open a PostgreSQL E'...' literal: an E or e right before it, in the code not
+     * yielded yet, that does not end a name?
+     *
+     * @param string $sql The SQL.
+     * @param int $quote The position of the quote.
+     * @param int $code The start of the code not yielded yet, see {@see sql_tokens()}.
+     * @param string $last The character the statement holds before that code.
+     * @return bool
+     */
+    private static function opens_escape_string(string $sql, int $quote, int $code, string $last): bool {
+        if ($quote - 1 < $code || ($sql[$quote - 1] !== 'E' && $sql[$quote - 1] !== 'e')) {
+            return false;
+        }
+        return !self::runs_on_name($quote - 2 >= $code ? $sql[$quote - 2] : $last);
+    }
+
+    /**
+     * The tag of the dollar quote that opens at $i (`q` for `$q$`, empty for `$$`), or null when none opens there.
+     *
+     * A tag starts with a letter, an underscore or a byte \x80-\xff, and goes on with those and digits.
+     *
+     * @param string $sql The SQL.
+     * @param int $i The position of the `$`.
+     * @return string|null
+     */
+    private static function dollar_tag(string $sql, int $i): ?string {
+        $length = strlen($sql);
+        $j = $i + 1;
+        while ($j < $length && $sql[$j] !== '$') {
+            $byte = $sql[$j];
+            $letter = $byte === '_' || ord($byte) >= 0x80 || ctype_alpha($byte);
+            if (!$letter && ($j === $i + 1 || !ctype_digit($byte))) {
+                return null;
+            }
+            $j++;
+        }
+        return $j < $length ? substr($sql, $i + 1, $j - $i - 1) : null;
     }
 
     /**
      * The position of the last character of the block comment that opens at $start.
      *
      * PostgreSQL nests block comments: `/* a /* b *\/ c *\/` is one comment there, and reading it as ending at the
-     * first closer would run `c` as a statement. MySQL and MariaDB do not nest. A comment left open runs to the end.
+     * first closer would run `c` as a statement. MySQL and MariaDB do not nest.
      *
      * @param string $sql The SQL.
      * @param int $start The position of the slash that opens the comment.
      * @param bool $nested Whether comments nest (PostgreSQL).
-     * @return int The position of the closing slash, or of the last character when the comment is not closed.
+     * @return int|null The position of the closing slash, or null when the comment is left open (it runs to the end).
      */
-    private static function block_comment_end(string $sql, int $start, bool $nested): int {
+    private static function block_comment_end(string $sql, int $start, bool $nested): ?int {
         $length = strlen($sql);
         $depth = 0;
         for ($i = $start; $i + 1 < $length; $i++) {
@@ -746,7 +915,7 @@ abstract class clean {
                 }
             }
         }
-        return $length - 1;
+        return null;
     }
 
     /**
@@ -933,6 +1102,9 @@ abstract class clean {
         self::set_options($options);
         $dryrun = !empty($options['dryrun']);
 
+        // The discovery of the cascade deletes keeps its state in statics: a wash starts without the last one's.
+        schema_add_cascade_delete::reset();
+
         $reasons = lib::get_unsafe_reasons(!empty($options['force']));
         self::set_refused(!empty($reasons));
         if ($reasons && !$dryrun) {
@@ -966,6 +1138,7 @@ abstract class clean {
             if ($lock) {
                 $lock->release();
             }
+            schema_add_cascade_delete::reset();
         }
 
         // After a post-wash, enable the postwash scheduled task so it repeats at its scheduled time.

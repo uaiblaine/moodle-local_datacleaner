@@ -70,10 +70,11 @@ if ($envbar->is_installed()) {
         $key = \cleaner_custom_sql_post\clean::get_env_config_key((string) $env->showtext);
         // Core prints a setting's title as HTML and its description through markdown_to_html(), and the Environment
         // bar's names and URLs are typed by its editors: escape the title, make the description neutral to HTML and
-        // to Markdown, drop a URL's credentials, and link only an http(s) address.
+        // to Markdown, drop a URL's credentials, and link only an address lib::is_linkable_url() accepts (http(s), no
+        // white space or control character: a blank line would end the Markdown paragraph inside the address).
         $redacted = \local_datacleaner\lib::redact_url((string) $env->matchpattern);
         $url = (object) ['url' => s($redacted), 'text' => \local_datacleaner\lib::markdown_safe($redacted)];
-        $islink = \local_datacleaner\lib::normalise_url((string) $env->matchpattern) !== null;
+        $islink = \local_datacleaner\lib::is_linkable_url((string) $env->matchpattern);
         $desc = $islink ? 'sqlenvironment_desc' : 'sqlenvironmenttext_desc';
         $settings->add(
             new \local_datacleaner\admin_setting_sql_textarea(

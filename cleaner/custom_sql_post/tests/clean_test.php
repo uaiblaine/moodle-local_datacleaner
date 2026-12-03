@@ -336,12 +336,49 @@ final class clean_test extends advanced_testcase {
     }
 
     /**
-     * The line that names the environment a wash runs for carries no control character of its URL.
+     * A URL with a blank line in its path is not linked: core runs the description through Markdown, which would
+     * end the paragraph inside the link's address and read what follows as a Markdown link of its own. The same
+     * URL without the blank line is a link (the control).
+     */
+    public function test_settings_do_not_link_a_url_with_white_space(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        require_once($CFG->libdir . '/weblib.php');
+        $this->setAdminUser();
+        $this->set_environments([
+            'Split' => "https://x.example.com/a\n\n[x](javascript:alert(1))",
+            'Whole' => 'https://x.example.com/a[x](javascript:alert(1))',
+        ]);
+
+        $page = admin_get_root(true, true)->locate('cleaner_custom_sql_post');
+        $html = [];
+        foreach ($page->settings as $setting) {
+            $html[$setting->name] = markdown_to_html((string) $setting->description);
+        }
+        $split = $html[clean::get_env_config_key('Split')];
+        $this->assertStringNotContainsString('<a', $split);
+        $this->assertDoesNotMatchRegularExpression('/href\s*=\s*["\']?\s*javascript/i', $split);
+        $this->assertStringContainsString('&#91;x&#93;', $split);
+
+        $whole = $html[clean::get_env_config_key('Whole')];
+        $this->assertSame(1, substr_count($whole, '<a '));
+        $this->assertDoesNotMatchRegularExpression('/href\s*=\s*["\']?\s*javascript/i', $whole);
+    }
+
+    /**
+     * The line that names the environment a wash runs for carries no control character of its URL or its name.
      */
     public function test_verbose_line_has_no_control_characters(): void {
         $this->set_environment($this->this_host() . '/a' . "\n" . 'FORGED LINE');
         $this->sql_ran(['dryrun' => true, 'verbose' => true], $output);
         $this->assertStringContainsString('/a FORGED LINE', $output);
         $this->assertStringNotContainsString("\nFORGED LINE", $output);
+
+        $name = 'Staging' . "\n" . 'FORGED NAME';
+        $this->set_environments([$name => $this->this_host() . '/a']);
+        set_config(clean::get_env_config_key($name), self::SQL, 'cleaner_custom_sql_post');
+        $this->assertTrue($this->sql_ran(['verbose' => true], $output));
+        $this->assertStringContainsString('Staging FORGED NAME', $output);
+        $this->assertStringNotContainsString("\nFORGED NAME", $output);
     }
 }

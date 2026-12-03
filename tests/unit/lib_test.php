@@ -484,4 +484,69 @@ final class lib_test extends advanced_testcase {
         $this->assertSame(['a', 'b', 'c'], lib::split_list("a, b\r\nc", true));
         $this->assertSame([], lib::split_list(null));
     }
+
+    /**
+     * A URL holding white space or a control character anywhere is not linked: a blank line in the path would split
+     * the Markdown paragraph of a setting description inside its link. The same URL without it is linked (the
+     * control), and the sites compare as before, so a witness of production typed with such a character still counts.
+     */
+    public function test_linkable_url_refuses_white_space_and_controls(): void {
+        $this->assertTrue(lib::is_linkable_url('https://prod.example.com/ab'));
+        $this->assertFalse(lib::is_linkable_url('javascript:alert(1)'));
+        $this->assertFalse(lib::is_linkable_url(null));
+        $characters = array_merge(array_map('chr', range(0, 0x20)), ["\x7f"]);
+        foreach ($characters as $character) {
+            $urls = [
+                'https://prod.example.com/a' . $character . 'b',
+                'https://prod.exam' . $character . 'ple.com/',
+                $character . 'https://prod.example.com',
+                'https://prod.example.com' . $character,
+            ];
+            foreach ($urls as $url) {
+                $this->assertFalse(lib::is_linkable_url($url), bin2hex($url));
+            }
+        }
+        $markdown = "https://prod.example.com/\n\n[x](javascript:alert(1))";
+        $this->assertFalse(lib::is_linkable_url($markdown));
+        $this->assertTrue(lib::same_site($markdown, self::PROD_URL));
+        $this->assertTrue(lib::same_site(" https://prod.example.com\n", self::PROD_URL));
+    }
+
+    /**
+     * Every witness of production counts with white space around it or inside its path: $CFG->wwwroot, the stored
+     * URL, the pinned URL and the Environment bar's. Refusing such a URL would make the check that reads it pass.
+     * The same witnesses naming another host pass (the control).
+     */
+    public function test_production_witness_with_white_space_still_refuses(): void {
+        global $CFG;
+        $this->resetAfterTest(true);
+        $this->make_safe_copy();
+        $wwwroot = $CFG->wwwroot;
+
+        set_config('original_wwwroot', base64_encode("{$wwwroot}\n"));
+        $this->assertSame(['error:isoriginalwwwroot'], array_keys(lib::get_unsafe_reasons()));
+        $this->assertTrue(lib::is_production_site());
+
+        $CFG->config_php_settings[lib::PIN_KEY] = self::PROD_URL;
+        $this->assertSame(['error:isoriginalwwwroot'], array_keys(lib::get_unsafe_reasons(true)));
+        $CFG->config_php_settings[lib::PIN_KEY] = " {$wwwroot}/my moodle\n";
+        $this->assertArrayHasKey('error:ispinnedwwwroot', lib::get_unsafe_reasons(true));
+        unset($CFG->config_php_settings[lib::PIN_KEY]);
+
+        set_config('original_wwwroot', base64_encode(self::PROD_URL));
+        \core\di::set(\local_datacleaner\local\envbar::class, new fake_envbar(" {$wwwroot}/my moodle\n"));
+        $this->assertSame(['error:isenvbarproduction'], array_keys(lib::get_unsafe_reasons(true)));
+
+        \core\di::set(\local_datacleaner\local\envbar::class, new fake_envbar(self::PROD_URL));
+        $CFG->wwwroot = "{$wwwroot} ";
+        set_config('original_wwwroot', base64_encode("{$wwwroot}\n"));
+        $this->assertSame(['error:isoriginalwwwroot'], array_keys(lib::get_unsafe_reasons()));
+
+        // Control: the same witnesses naming another host pass.
+        $CFG->wwwroot = $wwwroot;
+        set_config('original_wwwroot', base64_encode(self::PROD_URL . "\n"));
+        \core\di::set(\local_datacleaner\local\envbar::class, new fake_envbar(" " . self::PROD_URL . "/my moodle\n"));
+        $this->assertSame([], lib::get_unsafe_reasons());
+        $this->assertFalse(lib::is_production_site());
+    }
 }

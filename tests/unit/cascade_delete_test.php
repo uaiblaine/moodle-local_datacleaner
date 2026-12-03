@@ -397,14 +397,15 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * A field the database cannot compare with an id (here a char field on PostgreSQL) skips that reference only:
-     * the discovery goes on and records the next one.
+     * A statement the database refuses while checking a reference (here the schema names a table the database
+     * lacks, as before an upgrade) skips that reference only: the discovery goes on and records the next one.
      */
-    public function test_type_mismatch_skips_reference(): void {
+    public function test_refused_statement_skips_reference(): void {
+        global $DB;
         $this->family_tree();
-        $this->row('dctest_text', ['dctest_paid' => 'abc']);
+        $DB->get_manager()->drop_table(new \xmldb_table('dctest_x'));
 
-        $this->discover(['dctest_pa', 'dctest_text', 'dctest_kid'], 'dctest_pa', self::PORTABLE);
+        $this->discover(['dctest_pa', 'dctest_x', 'dctest_kid'], 'dctest_pa', self::PORTABLE);
 
         $this->assertSame([['dctest_pa', 'dctest_kid', 'dctest_paid']], $this->references());
     }
@@ -578,17 +579,15 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * The wash sweeps after a cleaner that needs the cascade deletes, through run_wash() itself.
+     * Run the wash over the probe cleaner, which has a callback run in its execute(), and return nothing.
+     *
+     * The wash discovers the core references first, as a real one does (tearDown reverts what PostgreSQL got).
+     *
+     * @param callable|null $before Called in the cleaner's execute(), once the discovery is done.
      */
-    public function test_run_wash_sweeps_after_a_cascade_cleaner(): void {
-        global $CFG, $DB;
-        [$pa1, , $kid1, $kid2] = $this->family_tree();
-
-        // The core references are taken as discovered, so the wash adds nothing to the core tables here.
-        $this->set_static('visited', ['user' => true, 'course' => true]);
-        $this->set_static('references', [['dctest_pa', 'dctest_kid', 'dctest_paid']]);
-        cascadeprobe::$table = 'dctest_pa';
-        cascadeprobe::$id = $pa1;
+    private function run_probe_wash(?callable $before): void {
+        global $CFG;
+        cascadeprobe::$before = $before;
 
         set_config('original_wwwroot', base64_encode('https://prod.example.com'));
         $CFG->config_php_settings[lib::FLAG_KEY] = true;
@@ -601,13 +600,144 @@ final class cascade_delete_test extends advanced_testcase {
             clean::run_wash([(object) ['name' => 'datacleanercascadeprobe', 'sortorder' => 10]], []);
         } finally {
             ob_end_clean();
+            cascadeprobe::$before = null;
             // A real run logs its context through debugging(), which this test does not assert.
             $this->resetDebugging();
             clean::set_options(['force' => false, 'reset' => false]);
         }
+    }
+
+    /**
+     * The wash sweeps after a cleaner that needs the cascade deletes, through run_wash() itself.
+     */
+    public function test_run_wash_sweeps_after_a_cascade_cleaner(): void {
+        global $DB;
+        [$pa1, , $kid1, $kid2] = $this->family_tree();
+
+        cascadeprobe::$table = 'dctest_pa';
+        cascadeprobe::$id = $pa1;
+        // The discovery covers the core tables only, so the test's reference is recorded as the discovery would.
+        $this->run_probe_wash(function (): void {
+            $this->set_static('references', [['dctest_pa', 'dctest_kid', 'dctest_paid']]);
+        });
 
         $this->assertFalse($DB->record_exists('dctest_pa', ['id' => $pa1]));
         $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
         $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid2]));
+    }
+
+    /**
+     * A wash starts from an empty discovery: what an earlier wash of this process left is gone before the cleaners
+     * run, and the wash leaves nothing behind either.
+     */
+    public function test_run_wash_resets_the_discovery_state(): void {
+        [$pa1] = $this->family_tree();
+        cascadeprobe::$table = 'dctest_pa';
+        cascadeprobe::$id = $pa1;
+
+        // The state of an earlier wash: core discovered (visited) with a reference recorded.
+        $this->set_static('visited', ['user' => true, 'course' => true]);
+        $this->set_static('references', [['stale_parent', 'stale_child', 'stale_field']]);
+
+        $seen = null;
+        $this->run_probe_wash(function () use (&$seen): void {
+            $seen = $this->references();
+            $this->set_static('references', [['dctest_pa', 'dctest_kid', 'dctest_paid']]);
+        });
+
+        // The start reset: the stale reference is gone, and the core discovery ran again (it was visited).
+        $this->assertNotContains(['stale_parent', 'stale_child', 'stale_field'], $seen);
+        // The finally reset: the reference of this wash does not outlive it.
+        $this->assertSame([], $this->references());
+        $this->assertSame([], (new \ReflectionProperty(schema_add_cascade_delete::class, 'visited'))->getValue());
+    }
+
+    /**
+     * A field that is not an integer is never a reference, on any family: a text value that coerces to an id
+     * (MySQL reads '1 - Intro' as 1) would be qualified, swept, and with a threshold of 0 emptied by the check.
+     * The discovery does not even try it: nothing about the field is printed or queried.
+     */
+    public function test_text_field_named_like_a_reference_is_never_checked(): void {
+        global $DB;
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        [$pa1, , $kid1] = $this->family_tree();
+        $text1 = $this->row('dctest_text', ['dctest_paid' => (string) $pa1]);
+        $text2 = $this->row('dctest_text', ['dctest_paid' => '999999 - Intro']);
+        clean::set_options(['dryrun' => false, 'verbose' => true]);
+
+        $output = $this->discover(['dctest_pa', 'dctest_text', 'dctest_kid'], 'dctest_pa', self::PORTABLE);
+
+        $this->assertStringNotContainsString('dctest_text', $output);
+        $this->assertSame([['dctest_pa', 'dctest_kid', 'dctest_paid']], $this->references());
+        $this->assertTrue($DB->record_exists('dctest_text', ['id' => $text1]));
+        $this->assertTrue($DB->record_exists('dctest_text', ['id' => $text2]));
+        // The control: the integer field of the same name is checked and recorded.
+        $this->assertStringContainsString('dctest_kid', $output);
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $kid1]));
+    }
+
+    /**
+     * Every static of the discovery goes back to its default, and the removal statements stay: revert() owns them.
+     */
+    public function test_reset_clears_the_discovery_state_and_keeps_the_removals(): void {
+        $this->set_static('constraintremovalqueries', ['DROP INDEX x']);
+        $this->set_static('unrelated', ['t' => 1]);
+        $this->set_static('visited', ['user' => true]);
+        $this->set_static('references', [['a', 'b', 'c']]);
+        $this->set_static('depth', 2);
+        $this->set_static('numindices', 3);
+        $this->set_static('numcascadedeletes', 4);
+
+        schema_add_cascade_delete::reset();
+
+        foreach (['unrelated', 'visited', 'references'] as $name) {
+            $this->assertSame([], (new \ReflectionProperty(schema_add_cascade_delete::class, $name))->getValue(), $name);
+        }
+        foreach (['depth', 'numindices', 'numcascadedeletes'] as $name) {
+            $this->assertSame(0, (new \ReflectionProperty(schema_add_cascade_delete::class, $name))->getValue(), $name);
+        }
+        $this->assertSame(
+            ['DROP INDEX x'],
+            (new \ReflectionProperty(schema_add_cascade_delete::class, 'constraintremovalqueries'))->getValue()
+        );
+    }
+
+    /**
+     * A dry run followed by the real discovery in one process: without a reset the dry run's visited tables
+     * leave the real one with nothing to record.
+     */
+    public function test_discovery_after_a_dry_run_records_again_once_reset(): void {
+        $this->family_tree();
+        $names = ['dctest_pa', 'dctest_kid', 'dctest_grand'];
+
+        clean::set_options(['dryrun' => true]);
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        clean::set_options(['dryrun' => false]);
+        // Still the same process state: the tables are visited, so nothing is recorded.
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        $this->assertSame([], $this->references());
+
+        schema_add_cascade_delete::reset();
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        $this->assertCount(2, $this->references());
+    }
+
+    /**
+     * The two top-level calls of a wash (user, then course) share what the first visited: a table reached from both
+     * is processed once.
+     */
+    public function test_top_level_calls_share_the_visited_tables(): void {
+        $this->family_tree();
+        $names = ['dctest_pa', 'dctest_pb', 'dctest_x', 'dctest_y'];
+
+        $this->discover($names, 'dctest_pa', self::PORTABLE);
+        $this->discover($names, 'dctest_pb', self::PORTABLE);
+
+        // Y hangs from x, which pa reached first; pb adds its own reference to x but does not walk x again.
+        $this->assertSame([
+            ['dctest_pa', 'dctest_x', 'dctest_paid'],
+            ['dctest_x', 'dctest_y', 'dctest_xid'],
+            ['dctest_pb', 'dctest_x', 'dctest_pbid'],
+        ], $this->references());
     }
 }
