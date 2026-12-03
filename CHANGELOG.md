@@ -10,6 +10,12 @@
   colons. The values it matches are unchanged.
 - A PCRE error in that check (backtrack or JIT limit) counts as a secret, so the value is hidden instead of shown.
 
+### Changed
+
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
+
 ## [2026120201] - 2026-12-02 (fork 2026010126+uai.3)
 
 Fixes of the second external audit of 2026-12-02 (RES-01 to RES-08). **Upgrade:** on a copy that enforces MFA, turn
