@@ -130,6 +130,50 @@ final class secrets_test extends advanced_testcase {
     }
 
     /**
+     * A long value with no password in its address is decided in linear time.
+     *
+     * The at sign after a space defeats PCRE's required-character shortcut, so the pattern really runs; the
+     * quadratic form took about 14 s on the 200,000 colons of the first value.
+     */
+    public function test_looks_secret_long_address_is_linear(): void {
+        $values = [
+            'redis://' . str_repeat('a:', 200000) . ' @',
+            str_repeat('://', 200000) . ' @',
+            str_repeat('a1', 200000) . ' @',
+        ];
+        foreach ($values as $value) {
+            $start = microtime(true);
+            $secret = secrets::looks_secret($value);
+            $elapsed = microtime(true) - $start;
+
+            $this->assertFalse($secret);
+            $this->assertLessThan(1.0, $elapsed);
+        }
+    }
+
+    /**
+     * A PCRE error hides the value instead of reading as "not a secret".
+     *
+     * The at sign after the space keeps PCRE from failing the address pattern before it runs, so the limit of
+     * one step is reached.
+     */
+    public function test_looks_secret_pcre_error_counts_as_secret(): void {
+        $value = 'https://user:no-at-sign @';
+        $this->assertFalse(secrets::looks_secret($value));
+
+        $limit = ini_set('pcre.backtrack_limit', '1');
+        try {
+            $secret = secrets::looks_secret($value);
+            $error = preg_last_error();
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $limit);
+        }
+
+        $this->assertNotSame(PREG_NO_ERROR, $error);
+        $this->assertTrue($secret);
+    }
+
+    /**
      * Build the admin tree as the administrator and forget what an earlier test read from it.
      */
     private function load_admin_tree(): void {

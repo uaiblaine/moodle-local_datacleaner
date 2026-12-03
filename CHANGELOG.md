@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## [2026120300] - 2026-12-03 (fork 2026010126+uai.4)
+
+### Security
+
+- The secret-value check (`local\secrets::looks_secret()`, used by the configuration preview and the environment
+  matrix) decides a long value in linear time: the pattern for an address carrying a password
+  (`scheme://user:pass@host`) backtracked over every colon of a value without a password, about 52 s for 400,000
+  colons. The values it matches are unchanged.
+- A PCRE error in that check (backtrack or JIT limit) counts as a secret, so the value is hidden instead of shown.
 
 ### Changed
 
