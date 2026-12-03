@@ -129,6 +129,10 @@ class lib {
      * on another host, so `https://prod` and `https://prod/moodle` are the same site, and in
      * `https://prod@evil` the host is `evil`.
      *
+     * Lenient on purpose: the safety checks compare sites through it, and a witness of production it refused would
+     * name no site, so the check that reads it would pass. White space around the URL is dropped; a URL printed as
+     * a link goes through {@see is_linkable_url()} instead.
+     *
      * @param string|null $url The URL.
      * @return string|null The normalised form, or null when the URL is not http(s) with a host.
      */
@@ -199,6 +203,21 @@ class lib {
             fn($m) => strlen($m[0]) > 1 ? $m[0] : '&#' . ord($m[0]) . ';',
             s($text)
         );
+    }
+
+    /**
+     * May this URL be printed as the address of a link: an http(s) URL with a host, holding no white space and no
+     * control character anywhere, its ends included?
+     *
+     * Core runs a setting description through Markdown, where a blank line ends the paragraph inside the address and
+     * what follows is read as Markdown of its own. Only for printing: sites are compared through
+     * {@see normalise_url()}, which must keep recognising such a URL.
+     *
+     * @param string|null $url The URL.
+     * @return bool
+     */
+    public static function is_linkable_url(?string $url): bool {
+        return $url !== null && preg_match('/[\x00-\x20\x7f]/', $url) === 0 && self::normalise_url($url) !== null;
     }
 
     /**

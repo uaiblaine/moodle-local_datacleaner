@@ -298,6 +298,10 @@ final class site_secrets_messages_test extends \advanced_testcase {
         ]);
         $first = $this->getDataGenerator()->create_user();
         $second = $this->getDataGenerator()->create_user();
+        $ids['ltiuser'] = (int) $DB->insert_record('enrol_lti_users', (object) [
+            'userid' => $first->id, 'toolid' => $ids['tool'], 'consumerkey' => 'public-user-key',
+            'consumersecret' => 'lti user consumer secret', 'timecreated' => $now,
+        ]);
         set_user_preference('login_lockout_secret', 'lockout secret one', $first);
         set_user_preference('login_lockout_secret', 'lockout secret two', $second);
         set_user_preference('auth_forcepasswordchange', '1', $first);
@@ -324,6 +328,7 @@ final class site_secrets_messages_test extends \advanced_testcase {
         $this->assertSame('', (string) $DB->get_field('lti_tool_proxies', 'secret', ['id' => $ids['proxy']]));
         $this->assertSame('', (string) $DB->get_field('enrol_lti_tools', 'secret', ['id' => $ids['tool']]));
         $this->assertSame('', $DB->get_field('enrol_lti_lti2_consumer', 'secret', ['id' => $ids['consumer']]));
+        $this->assertSame('', (string) $DB->get_field('enrol_lti_users', 'consumersecret', ['id' => $ids['ltiuser']]));
         $this->assertSame(0, $DB->count_records('user_preferences', ['name' => 'login_lockout_secret']));
         // Control: the rows stay, with their other columns.
         $this->assertSame('Proxy', $DB->get_field('lti_tool_proxies', 'name', ['id' => $ids['proxy']]));
@@ -332,6 +337,7 @@ final class site_secrets_messages_test extends \advanced_testcase {
             'public-consumer-key',
             $DB->get_field('enrol_lti_lti2_consumer', 'consumerkey256', ['id' => $ids['consumer']])
         );
+        $this->assertSame('public-user-key', $DB->get_field('enrol_lti_users', 'consumerkey', ['id' => $ids['ltiuser']]));
         $this->assertTrue($DB->record_exists('user_preferences', ['id' => $ids['control']]));
     }
 
@@ -404,9 +410,14 @@ final class site_secrets_messages_test extends \advanced_testcase {
         $this->assertStringContainsString('- lti_tool_proxies.secret: 1', $output);
         $this->assertStringContainsString('- enrol_lti_tools.secret: 1', $output);
         $this->assertStringContainsString('- enrol_lti_lti2_consumer.secret: 1', $output);
+        $this->assertStringContainsString('- enrol_lti_users.consumersecret: 1', $output);
         $this->assertStringContainsString('- user_preferences.name: 2', $output);
         $this->assertSame(2, $DB->count_records('user_preferences', ['name' => 'login_lockout_secret']));
         $this->assertSame('proxy secret', $DB->get_field('lti_tool_proxies', 'secret', ['id' => $extra['proxy']]));
+        $this->assertSame(
+            'lti user consumer secret',
+            $DB->get_field('enrol_lti_users', 'consumersecret', ['id' => $extra['ltiuser']])
+        );
         $this->assertStringNotContainsString('production', $output);
         $this->assertSame(
             '{"apikey":"production ai key"}',

@@ -113,6 +113,19 @@ final class split_sql_test extends advanced_testcase {
         );
         // A positional parameter and an identifier with dollars are not quotes.
         $this->assertSame([['SELECT $1, a$b$c', []], ['SELECT 2', []]], $this->split('SELECT $1, a$b$c; SELECT 2'));
+        // A tag does not start with a digit; it may hold one after its first character.
+        $this->assertSame([['SELECT $1$', []], ['$1$', []]], $this->split('SELECT $1$ ; $1$'));
+        $this->assertSame([['SELECT $_1$ ; $_1$', []], ['SELECT 2', []]], $this->split('SELECT $_1$ ; $_1$; SELECT 2'));
+        // PostgreSQL names may hold the bytes \x80-\xff, so a dollar after one runs on the name and opens no quote.
+        $this->assertSame(
+            [["SELECT 1 AS \xc3\xa9\$a\$", []], ['SELECT 2', []]],
+            $this->split("SELECT 1 AS \xc3\xa9\$a\$; SELECT 2")
+        );
+        // Control: after a plain letter the same text is a dollar-quoted body holding the semicolon.
+        $this->assertSame(
+            [["SELECT 1 AS e \$a\$; SELECT 2", []]],
+            $this->split("SELECT 1 AS e \$a\$; SELECT 2")
+        );
     }
 
     /**
@@ -162,6 +175,18 @@ final class split_sql_test extends advanced_testcase {
             $this->assertSame([['SELECT 1 SELECT 2', []]], $this->split($comment, 'mysql'), $comment);
         }
         $this->assertSame([['SELECT 1', []]], $this->split('SELECT 1 --', 'mysql'));
+    }
+
+    /**
+     * After a dash, a block comment stays as written on MySQL and MariaDB: the space that replaces a dropped comment
+     * would turn the arithmetic `1--/**\/ 2` into `1-- 2`, a comment that hides the rest of the line.
+     */
+    public function test_mysql_block_comment_after_dash_stays(): void {
+        $sql = "UPDATE t SET a = 1--/**/ 2 WHERE id = 3";
+        $this->assertSame([[$sql, []]], $this->split($sql, 'mysql'));
+        // Control: elsewhere, and on PostgreSQL, the comment is dropped and leaves a space.
+        $this->assertSame([['UPDATE t SET a = 1 2', []]], $this->split('UPDATE t SET a = 1 /**/ 2', 'mysql'));
+        $this->assertSame([['UPDATE t SET a = 1', []]], $this->split($sql, 'postgres'));
     }
 
     /**
@@ -226,6 +251,54 @@ final class split_sql_test extends advanced_testcase {
             foreach (clean::split_sql($sql, $family) as [$statement, $params]) {
                 $this->assertSame(count($params), substr_count($statement, '?'), $family . ': ' . $statement);
                 $this->assertDoesNotMatchRegularExpression('/:name|why/', $statement);
+            }
+        }
+    }
+
+    /**
+     * The verbose log reads each statement split_sql() returns again, with the same tokeniser: every statement of
+     * this file's SQL splits again into itself alone with no parameter, so the second reading finds each name,
+     * dollar body and string where the first found it, and the log never has to hide a whole statement for it.
+     */
+    public function test_statements_read_again_the_same_way(): void {
+        $corpus = [
+            "SELECT 1 -- what? ; DROP TABLE x '\n; SELECT 'a'",
+            "SELECT 1 ; DROP TABLE x '\n; SELECT '",
+            "SELECT 1 # a; b\n; SELECT 2",
+            'SELECT 1 # a; b # ; SELECT 2',
+            "UPDATE t SET a = 1/* ; ' ? :name */WHERE b = 'x'; SELECT 2",
+            'SELECT 1 /* ; DROP TABLE x',
+            'SELECT "a;b\'c" FROM t; SELECT 2',
+            'SELECT "a""; b" FROM t',
+            "SELECT \x60a;b\x60 FROM t; SELECT 2",
+            "DO \$\$ BEGIN PERFORM 1; PERFORM 'x'; END \$\$; SELECT 'y'",
+            "DO \$body\$ SELECT 1; \$\$ ; \$body\$; SELECT 2",
+            'SELECT $1, a$b$c; SELECT 2',
+            "SELECT 'it\\'s;x'; SELECT 2",
+            "SELECT 'a\\\\'; SELECT 2",
+            'SELECT 1; /* outer /* inner */ DROP TABLE x; */ SELECT 2',
+            "UPDATE t SET a = 1--1; UPDATE t SET b = 2\n; SELECT 3",
+            "SELECT E'it\\'s;x'; SELECT 2",
+            "SELECT e'a\\nb\\\\', E'\\x41\\101\\u00e9\\q'",
+            "SELECT nameE'x'",
+            "SELECT \x60a\\\x60; SELECT 2",
+            'SELECT "a\\"; b"; SELECT 2',
+            "UPDATE t SET a = '?', b = 'x' -- why?\n WHERE c = ':name' /* ? */ AND d = 'it''s?'; SELECT '?'",
+            "SELECT 'x'\$\$y\$\$, \xc3\xa9\$a\$ b \$a\$, \"\$\$c\" = \$q\$d\$q\$",
+        ];
+        foreach (['postgres', 'mysql'] as $family) {
+            foreach ($corpus as $sql) {
+                foreach (clean::split_sql($sql, $family) as [$statement]) {
+                    $this->assertSame([[$statement, []]], clean::split_sql($statement, $family), "{$family}: {$sql}");
+                    // A backtick is no quote on PostgreSQL, and a name left open is no statement the database runs:
+                    // the log hides the whole statement for either.
+                    $hidden = $family === 'postgres' && (str_contains($statement, "\x60") || $statement === 'b"; SELECT 2');
+                    $this->assertSame(
+                        $hidden,
+                        clean::loggable_statement($statement, $family) === '[hidden]',
+                        "{$family}: {$statement}"
+                    );
+                }
             }
         }
     }

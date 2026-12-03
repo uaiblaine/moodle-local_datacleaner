@@ -36,11 +36,17 @@ class clean extends \local_datacleaner\clean {
     /** @var int Id of the row execute() deletes. */
     public static $id = 0;
 
+    /** @var callable|null Called first in execute(), after the wash discovered the references and before the sweep. */
+    public static $before = null;
+
     /**
      * Delete the parent row with plain SQL, as the users and courses cleaners do.
      */
     public static function execute() {
         global $DB;
+        if (self::$before) {
+            (self::$before)();
+        }
         $DB->delete_records(self::$table, ['id' => self::$id]);
     }
 }

@@ -1,5 +1,29 @@
 # Changelog
 
+## [2026120302] - 2026-12-03 (fork 2026010126+uai.6)
+
+**Upgrade:** after a wash, LTI 1.3 partners of the copy (tools of the External tool activity and platforms using
+Publish as LTI tool) need the copy's new public key: register its key set URL with them if the copy must talk to them.
+
+### Security
+
+- The core cleaner replaces the LTI 1.3 signing keys of `mod_lti` (`privatekey`, `kid`) and `enrol_lti`
+  (`lti_13_privatekey`, `lti_13_kid`) with new ones, made by core's own functions. With production's private key the
+  copy signed launches that production's partners accepted. It also empties the LTI 1.1 secret kept per enrolled user
+  (`enrol_lti_users.consumersecret`).
+- Removing users or courses checks only integer fields as references. On MySQL and MariaDB a text field named like a
+  reference (`'1 - Intro'` reads as 1) could be qualified and its rows deleted. The discovery also starts afresh on
+  every wash of one process.
+- The verbose log's copy of a custom SQL statement is built by the same tokeniser as the statement split, so a quoted
+  identifier holding a quote or `$$` no longer exposes the literal after it, and a statement it cannot read is hidden
+  whole. On MySQL and MariaDB a block comment right after a dash stays in the statement, so `1--/**/ 2` is not turned
+  into a comment.
+- The custom SQL settings link an environment's URL only when it holds no white space or control character: a blank
+  line in it ended the Markdown paragraph inside the link. Sites are still compared as before, so a witness of
+  production typed with such a character keeps refusing the wash.
+- The verbose log's copy of a statement hides a single-quoted literal too, whoever passes the statement.
+- The secret-value check scans an address-like value in linear time without the PCRE JIT too.
+
 ## [2026120301] - 2026-12-03 (fork 2026010126+uai.5)
 
 **Upgrade:** after a wash, OAuth 2 server clients on the copy have no secret: issue a new one for each client the

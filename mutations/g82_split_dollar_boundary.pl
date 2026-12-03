@@ -1,4 +1,4 @@
 # A dollar inside an identifier opens a quote.
-my $from = q~($current === '' || !preg_match('/[' . self::DOLLAR_QUOTE_PREVIOUS . ']/', substr($current, -1)))~;
+my $from = q~!self::runs_on_name($i > $code ? $sql[$i - 1] : $last)~;
 my $to = q~true~;
 s/\Q$from\E/$to/s;
