@@ -102,8 +102,8 @@ FORK.md                       branch model, sync procedure, patch ledger
 - **`db/subplugins.php` must not exist**: 5.3 throws a coding exception when it exists without the JSON
   file, and the JSON is the only declaration.
 - **Lang ids**: description strings are `<key>_desc` (fleet rule); `lang/en` and `lang/pt_br` stay
-  sorted and in lockstep in the root and in each of the 19 subplugins. `lang/pt_br` and
-  `cleaner/*/lang/pt_br` are export-ignored.
+  sorted and in lockstep in the root and in each of the 19 subplugins. `lang/pt_br` and `cleaner/*/lang/pt_br`
+  ship (never export-ignored).
 - **Matrix values are secrets.** `cleaner_environment_matrixd.value` holds settings copied from
   production; page redaction applies on the production site only (an editable field must not post the
   mask back). Never log or export them: the wash prints `local\secrets::MASK` instead, and deletes the

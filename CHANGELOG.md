@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
+
 ## [2026120201] - 2026-12-02 (fork 2026010126+uai.3)
 
 Fixes of the second external audit of 2026-12-02 (RES-01 to RES-08). **Upgrade:** on a copy that enforces MFA, turn
