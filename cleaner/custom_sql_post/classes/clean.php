@@ -48,7 +48,7 @@ class clean extends \local_datacleaner\clean {
      * each name's key its own.
      *
      * @param string $showtext The environment's display name.
-     * @return string The key, e.g. 'Staging 2' gives 'sql_env_staging_2_' and eight hexadecimal digits.
+     * @return string The key, e.g. 'Staging 2' gives 'sql_env_staging_2_' and sixteen hexadecimal digits.
      */
     public static function get_env_config_key(string $showtext): string {
         $slug = substr(preg_replace('/[^a-z0-9_]/', '_', strtolower($showtext)), 0, 40);
@@ -136,8 +136,12 @@ class clean extends \local_datacleaner\clean {
             }
             if ($local) {
                 if ($verbose) {
-                    $url = \local_datacleaner\lib::redact_url((string) $environment->matchpattern);
-                    // A control character in a name would forge a line of the wash log.
+                    // Neither a name nor a URL may forge a line of the wash log.
+                    $url = preg_replace(
+                        '/[\x00-\x1F\x7F]/',
+                        ' ',
+                        \local_datacleaner\lib::redact_url((string) $environment->matchpattern)
+                    );
                     $name = preg_replace('/[\x00-\x1F\x7F]/', ' ', (string) $environment->showtext);
                     mtrace(($dryrun ? '[DRYRUN] ' : '') . "Executing environment SQL for: {$name} ({$url})");
                 }

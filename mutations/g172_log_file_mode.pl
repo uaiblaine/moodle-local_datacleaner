@@ -1,9 +1,9 @@
 # clean.log keeps the process umask.
-my $from = q~        if ($created) {
-            // The log names the database host and user and the SQL run: no world bit, whatever the site grants
-            // its other files (core's default filepermissions is 0666).
-            chmod($file, $CFG->filepermissions & 0660);
+my $from = q%        $wanted = $CFG->filepermissions & 0660;
+        if ($created || (fileperms($file) & 0777 & ~$wanted) !== 0) {
+            // Silenced: on a log another user owns chmod() cannot succeed, and its warning would repeat on every append.
+            @chmod($file, $wanted);
         }
-~;
-my $to = q~~;
+%;
+my $to = q%%;
 s/\Q$from\E/$to/s;

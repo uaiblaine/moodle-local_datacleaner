@@ -131,18 +131,27 @@ class matrix {
     }
 
     /**
-     * Is the setting forced in config.php and a password type of the admin tree?
+     * Is the setting forced in config.php and one whose value must not reach the matrix off production?
      *
-     * Off production such a value is still this server's live password, which core's own settings page never
-     * shows; the matrix gives it an empty prefill instead of the mask, because the cell is an editable field
-     * whose content is saved.
+     * Off production a forced value is this server's live one, which core's own settings page never shows for a
+     * password. The matrix gives it an empty prefill instead of the mask, because the cell is an editable field
+     * whose content is saved. Hidden are: a password type, a value the shared rule calls secret
+     * ({@see secrets::is_secret_setting()}) and a setting outside the admin tree, which core shows nowhere.
+     * An ordinary tree setting stays visible: core displays it read-only anyway.
      *
      * @param string $configname
      * @param string $plugin
+     * @param mixed $value The forced value.
+     * @param bool $passwordtype Whether the setting is a password type of the admin tree.
      * @return bool
      */
-    public static function is_forced_password(string $configname, string $plugin): bool {
-        return self::is_forced_value($configname, $plugin) && secrets::is_password_type($configname, $plugin);
+    public static function is_forced_hidden(string $configname, string $plugin, $value, bool $passwordtype): bool {
+        return self::is_forced_value($configname, $plugin)
+            && (
+                $passwordtype
+                || secrets::is_secret_setting($plugin, $configname, $value)
+                || !secrets::is_in_admin_tree($configname, $plugin)
+            );
     }
 
     /**
@@ -165,13 +174,13 @@ class matrix {
     }
 
     /**
-     * The value a search result shows: empty for a password forced in config.php off production, else the value
+     * The value a search result shows: empty for a forced value {@see is_forced_hidden()} hides off production, else the value
      * {@see redact_value()} gives.
      *
      * @param mixed $value The setting's value.
      * @param string $configname
      * @param string $plugin
-     * @param bool $forcedpassword Whether the setting is a password forced in config.php.
+     * @param bool $forcedpassword Whether {@see is_forced_hidden()} holds.
      * @return mixed
      */
     private static function search_value($value, string $configname, string $plugin, bool $forcedpassword) {
@@ -256,8 +265,12 @@ class matrix {
                 $record->name = $setting->name;
 
                 $value = get_config($record->plugin, $record->name);
-                $forcedpassword = self::is_forced_value($record->name, $record->plugin)
-                    && secrets::is_password_setting($setting);
+                $forcedpassword = self::is_forced_hidden(
+                    $record->name,
+                    $record->plugin,
+                    $value,
+                    secrets::is_password_setting($setting)
+                );
                 $redact = $forcedpassword || self::is_redacted($value, $record->name, $record->plugin);
 
                 // The admin search also matches on values, do not reveal that a redacted value matched.
@@ -322,7 +335,12 @@ class matrix {
 
             // Do not reveal that a redacted value matched the search term.
             $value = get_config($record->plugin, $record->name);
-            $forcedpassword = self::is_forced_password($record->name, $record->plugin);
+            $forcedpassword = self::is_forced_hidden(
+                $record->name,
+                $record->plugin,
+                $value,
+                secrets::is_password_type($record->name, $record->plugin)
+            );
             if (
                 ($forcedpassword || self::is_redacted($value, $record->name, $record->plugin)) &&
                 !self::matches_non_value($search, [$record->name, $record->plugin])

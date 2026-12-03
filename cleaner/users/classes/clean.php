@@ -42,11 +42,13 @@ class clean extends \local_datacleaner\clean {
     const ID_CHUNK = 10000;
 
     /**
-     * Rows of the cleaned users removed or blanked on every wash: live credentials, secrets and hashes.
+     * Credentials, secrets and hashes removed or blanked on every wash, for every user of the site.
      *
-     * Each entry is [table, column holding the user id, column to blank or null to delete the row]. Only the
-     * cleaned users' rows go: the kept users (site administrators, keepusernames, the minimum age window) keep
-     * their tokens, MFA factors and password history, so they can still log in on the copy.
+     * Each entry is [table, column holding the user id, column to blank or null to delete the row]. The whole
+     * table goes, not only the cleaned users' rows: production's tokens, keys and password history must not work
+     * from a copy for the kept users (site administrators, keepusernames, the minimum age window) either, and the
+     * rows of a user already deleted (orphans, which MySQL and MariaDB leave because the delete_users cleaner
+     * runs first) go with them. The one exception is {@see MFA_TABLES} while keepkeptusersmfa is ticked.
      */
     const SECRET_ROWS = [
         ['external_tokens', 'userid', null],
@@ -64,13 +66,18 @@ class clean extends \local_datacleaner\clean {
         ['user', 'id', 'secret'],
     ];
 
+    /** @var string[] The {@see SECRET_ROWS} tables that keepkeptusersmfa spares for the kept users. */
+    const MFA_TABLES = ['tool_mfa', 'tool_mfa_secrets', 'tool_mfa_auth'];
+
     /**
      * Rows of the cleaned users removed or blanked unless keepprofiledata is ticked: personal data the scrambler
-     * does not reach.
+     * does not reach. The rows of a user that no longer exists go too.
      *
      * Same shape as {@see SECRET_ROWS}, with an optional fourth element: [column => allowed values] narrowing the
      * rows. The preferences are those of a pending email change; newemailkey is the name before 4.x and may
-     * survive on an old site.
+     * survive on an old site. The name filter narrows the cleaned users' rows only: the orphan clause of
+     * {@see get_rule_selects()} ignores it on purpose, so every preference of a user that no longer exists goes
+     * (those rows are junk, and the user's other preferences would otherwise outlive the account).
      */
     const PROFILE_ROWS = [
         ['user_info_data', 'userid', null],
@@ -95,9 +102,9 @@ class clean extends \local_datacleaner\clean {
 
         self::$idstoupdate = self::create_user_id_list_to_update();
 
+        // The site-wide clearing runs even when no user is cleaned: the kept users' credentials go all the same.
         if (empty(self::$idstoupdate)) {
             echo "No users to update.\n";
-            return;
         }
 
         // Only an explicit '1' keeps the data; a missing row (settings never saved since the upgrade) cleans it.
@@ -105,8 +112,15 @@ class clean extends \local_datacleaner\clean {
 
         if (self::$options['dryrun']) {
             self::clear_user_rows($keepprofiledata, true);
-            printf("%s\n", get_string('wouldscramble', 'cleaner_users', count(self::$idstoupdate)));
+            if (!empty(self::$idstoupdate)) {
+                printf("%s\n", get_string('wouldscramble', 'cleaner_users', count(self::$idstoupdate)));
+            }
             echo "Dry run mode, no records were updated.\n";
+            return;
+        }
+
+        if (empty(self::$idstoupdate)) {
+            self::clear_user_rows($keepprofiledata, false);
             return;
         }
 
@@ -136,8 +150,8 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Remove or blank the cleaned users' credentials, secrets and profile data, or in a dry run print how many
-     * rows each table would lose (counts only, never a value) and write nothing.
+     * Remove or blank every user's credentials and secrets and the cleaned users' profile data, or in a dry run
+     * print how many rows each table would lose (counts only, never a value) and write nothing.
      *
      * A table of a plugin the site uninstalled is skipped.
      *
@@ -147,9 +161,16 @@ class clean extends \local_datacleaner\clean {
     private static function clear_user_rows(bool $keepprofiledata, bool $dryrun): void {
         global $DB;
 
-        $rules = self::SECRET_ROWS;
+        // Only an explicit '1' spares the kept users' MFA; a missing row (settings never saved) clears it.
+        $keepmfa = (string) get_config('cleaner_users', 'keepkeptusersmfa') === '1';
+        $rules = [];
+        foreach (self::SECRET_ROWS as $rule) {
+            $rules[] = [$rule, !($keepmfa && in_array($rule[0], self::MFA_TABLES, true))];
+        }
         if (!$keepprofiledata) {
-            $rules = array_merge($rules, self::PROFILE_ROWS);
+            foreach (self::PROFILE_ROWS as $rule) {
+                $rules[] = [$rule, false];
+            }
         }
 
         if ($dryrun) {
@@ -159,14 +180,13 @@ class clean extends \local_datacleaner\clean {
         }
 
         $tables = $DB->get_tables();
-        foreach ($rules as $rule) {
+        foreach ($rules as [$rule, $sitewide]) {
             [$table, , $blank] = $rule;
             if (!in_array($table, $tables, true)) {
                 continue;
             }
             $count = 0;
-            foreach (static::id_chunks() as $chunk) {
-                [$select, $params] = self::get_rule_select($rule, $chunk);
+            foreach (self::get_rule_selects($rule, $sitewide) as [$select, $params]) {
                 if ($dryrun) {
                     $count += $DB->count_records_select($table, $select, $params);
                 } else if ($blank === null) {
@@ -182,6 +202,37 @@ class clean extends \local_datacleaner\clean {
                 self::debug("* Cleared: {$label}\n");
             }
         }
+    }
+
+    /**
+     * The WHERE clauses selecting the rows one rule clears, each with its parameters.
+     *
+     * A site-wide rule selects every row (for a column to blank, every row where it is not empty). Any other
+     * selects the rows of the cleaned users, one clause per chunk, and the orphans: rows whose user no longer
+     * exists. The user table itself has no orphans. The orphan clause ignores a rule's name filter (the fourth
+     * element): user_preferences loses every preference of a user that no longer exists, not only the named ones.
+     *
+     * @param array $rule An entry of {@see SECRET_ROWS} or {@see PROFILE_ROWS}.
+     * @param bool $sitewide Whether the rule applies to every row.
+     * @return array Lists of [$select, $params].
+     */
+    private static function get_rule_selects(array $rule, bool $sitewide): array {
+        global $DB;
+
+        [$table, $usercolumn, $blank] = $rule;
+        if ($sitewide) {
+            return [[$blank === null ? '1 = 1' : $DB->sql_isnotempty($table, $blank, true, false), []]];
+        }
+
+        $selects = [];
+        foreach (static::id_chunks() as $chunk) {
+            $selects[] = self::get_rule_select($rule, $chunk);
+        }
+        if ($table !== 'user') {
+            // No name filter here, on purpose: the rows of a user that no longer exists are junk, all of them.
+            $selects[] = ["NOT EXISTS (SELECT 1 FROM {user} orphanuser WHERE orphanuser.id = {{$table}}.{$usercolumn})", []];
+        }
+        return $selects;
     }
 
     /**

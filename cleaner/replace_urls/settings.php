@@ -29,8 +29,11 @@ if (!$ADMIN->fulltree) {
 }
 
 if (\core\di::get(\local_datacleaner\local\envbar::class)->is_installed()) {
-    // Core prints a heading's description as HTML, and the Environment bar's URL is typed by its editors.
-    $prodwwwroot = s(\local_datacleaner\lib::redact_url(\local_datacleaner\lib::get_envbar_prod_wwwroot() ?? ''));
+    // Core prints a heading's description through markdown_to_html(), and the Environment bar's URL is typed by its
+    // editors: neutral to HTML and to Markdown.
+    $prodwwwroot = \local_datacleaner\lib::markdown_safe(
+        \local_datacleaner\lib::redact_url(\local_datacleaner\lib::get_envbar_prod_wwwroot() ?? '')
+    );
     $settings->add(
         new admin_setting_heading(
             'cleaner_replace_urls/envbar_heading',

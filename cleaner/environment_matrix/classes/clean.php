@@ -146,7 +146,9 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Write one saved value, then run it through its admin setting; restore the previous value when rejected.
+     * Write one saved value, then run it through its admin setting.
+     *
+     * The previous value comes back when the setting rejects the value and when it throws (the exception goes on).
      *
      * @param \admin_root $admintree The admin tree, built as the main admin.
      * @param \stdClass $config The saved matrix row (plugin, config, value).
@@ -192,16 +194,33 @@ class clean extends \local_datacleaner\clean {
         // Write the value just stored again through the setting, so its validation and any side
         // effects of its write_setting() run. write_setting() takes the form's data, which get_setting()
         // rebuilds from the stored value (a duration or a multicheckbox differs from it).
-        $errors = $relevantobject->write_setting($relevantobject->get_setting());
+        try {
+            $errors = $relevantobject->write_setting($relevantobject->get_setting());
+        } catch (\Throwable $e) {
+            // A setting that throws leaves the value just stored in place: give back the previous one, then
+            // let the caller see the exception.
+            self::restore_value($config, $previous);
+            throw $e;
+        }
         if ($errors != '') {
             // The setting refused the value: leave what it had, not a value its validation rejects.
-            if ($previous === false) {
-                unset_config($config->config, $config->plugin);
-            } else {
-                set_config($config->config, $previous, $config->plugin);
-            }
+            self::restore_value($config, $previous);
             // An error message may quote the value: name the setting only.
             mtrace("write_setting {$label} reported an error; its previous value is kept.");
+        }
+    }
+
+    /**
+     * Give a setting back the value it had before apply_value() stored the saved one.
+     *
+     * @param \stdClass $config The saved matrix row (plugin, config, value); a core setting has a null plugin.
+     * @param string|false $previous The stored value, or false when the setting had none.
+     */
+    private static function restore_value(\stdClass $config, $previous): void {
+        if ($previous === false) {
+            unset_config($config->config, $config->plugin);
+        } else {
+            set_config($config->config, $previous, $config->plugin);
         }
     }
 }

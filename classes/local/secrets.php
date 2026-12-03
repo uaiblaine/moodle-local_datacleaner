@@ -36,6 +36,9 @@ class secrets {
     /** @var array|null Password-type settings of the admin tree, keyed by plugin then name; null until built. */
     private static $passwordsettings = null;
 
+    /** @var array|null Every setting of the admin tree, keyed by plugin then name; null until built. */
+    private static $treesettings = null;
+
     /** @var string|null Core's default list of settings with passwords, read from the admin tree. */
     private static $sensibledefault = null;
 
@@ -50,6 +53,7 @@ class secrets {
      */
     public static function reset_caches(): void {
         self::$passwordsettings = null;
+        self::$treesettings = null;
         self::$sensibledefault = null;
         self::$merged = null;
     }
@@ -157,8 +161,10 @@ class secrets {
         require_once($CFG->libdir . '/adminlib.php');
         $passwords = [];
         $default = '';
-        self::collect_password_settings(admin_get_root(), $passwords, $default);
+        $all = [];
+        self::collect_password_settings(admin_get_root(), $passwords, $default, $all);
         self::$passwordsettings = $passwords;
+        self::$treesettings = $all;
         self::$sensibledefault = $default;
     }
 
@@ -168,10 +174,12 @@ class secrets {
      * @param mixed $node An admin tree node.
      * @param array $passwords Collected password settings, keyed by plugin then setting name.
      * @param string $sensibledefault Set to the default of adminpresets/sensiblesettings when the node holds it.
+     * @param array $all Every setting met, keyed by plugin then setting name.
      */
-    private static function collect_password_settings($node, array &$passwords, string &$sensibledefault): void {
+    private static function collect_password_settings($node, array &$passwords, string &$sensibledefault, array &$all): void {
         if ($node instanceof \admin_settingpage) {
             foreach ((array) $node->settings as $setting) {
+                $all[empty($setting->plugin) ? 'core' : $setting->plugin][$setting->name] = true;
                 if (self::is_password_setting($setting)) {
                     $plugin = empty($setting->plugin) ? 'core' : $setting->plugin;
                     $passwords[$plugin][$setting->name] = true;
@@ -182,7 +190,7 @@ class secrets {
             }
         } else if ($node instanceof \admin_category && method_exists($node, 'get_children')) {
             foreach ($node->get_children() as $child) {
-                self::collect_password_settings($child, $passwords, $sensibledefault);
+                self::collect_password_settings($child, $passwords, $sensibledefault, $all);
             }
         }
     }
@@ -211,17 +219,14 @@ class secrets {
      * The settings declared as holding a secret: password-type settings of the admin tree and the admin presets
      * list of settings with passwords.
      *
-     * An emptied adminpresets/sensiblesettings falls back to core's default list: emptying it excludes nothing
-     * from a preset that core would not, and must not unmask what core's list names.
+     * The list is the union of core's default list and the site's adminpresets/sensiblesettings: the site can
+     * add settings, never remove one core names, so an emptied or shortened list unmasks nothing.
      *
      * @return array Keyed by plugin ('core' for core settings), then setting name.
      */
     public static function get_secret_settings(): array {
         self::load_admin_tree();
-        $list = trim((string) get_config('adminpresets', 'sensiblesettings'));
-        if ($list === '') {
-            $list = (string) self::$sensibledefault;
-        }
+        $list = trim((string) self::$sensibledefault . ',' . trim((string) get_config('adminpresets', 'sensiblesettings')), ',');
         // Rebuilt only when the list changes: the preview asks once per row.
         if (self::$merged !== null && self::$merged['list'] === $list) {
             return self::$merged['secrets'];
@@ -257,6 +262,19 @@ class secrets {
         $plugin = empty($plugin) ? 'core' : $plugin;
         self::load_admin_tree();
         return !empty(self::$passwordsettings[$plugin][$configname]);
+    }
+
+    /**
+     * Does the admin tree hold a setting of this name?
+     *
+     * @param string $configname The setting name.
+     * @param string $plugin The plugin, 'core' or empty for core settings.
+     * @return bool
+     */
+    public static function is_in_admin_tree(string $configname, string $plugin): bool {
+        $plugin = empty($plugin) ? 'core' : $plugin;
+        self::load_admin_tree();
+        return !empty(self::$treesettings[$plugin][$configname]);
     }
 
     /**

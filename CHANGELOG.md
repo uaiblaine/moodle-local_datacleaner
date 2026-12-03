@@ -8,6 +8,39 @@
   repository: many sites install straight from GitHub. The package for the Moodle plugins
   directory stays English-only and is built apart.
 
+## [2026120201] - 2026-12-02 (fork 2026010126+uai.3)
+
+Fixes of the second external audit of 2026-12-02 (RES-01 to RES-08). **Upgrade:** on a copy that enforces MFA, turn
+`tool_mfa` off for that environment through the matrix, or tick "Keep MFA factors of kept users", or the kept
+administrators cannot sign in; after a wash, re-enter the AI, SMS, payment and LTI keys and enable those services.
+
+### Security
+
+- The users cleaner clears web service and REST tokens, private keys, mobile devices, password history and reset
+  requests, linked OAuth 2 logins, OAuth 2 refresh and backpack tokens for every user, kept users and rows of users
+  already deleted included, and blanks `user.secret` for everyone; MFA factors and secrets go site-wide too, unless
+  the new `cleaner_users/keepkeptusersmfa` keeps the kept users' ones. Profile rows of users that no longer exist go.
+  The step runs even when no user is cleaned (RES-01, RES-03).
+- The core cleaner disables the AI providers, SMS gateways and payment gateways and empties their configuration
+  (`{}`), and empties the LTI shared secrets and consumer keys (tool types, activities, tool proxies, enrol_lti
+  tools and consumers); it deletes every user's `login_lockout_secret` preference (RES-02 and the diff read).
+- The secret-settings list is always core's default plus the site's `adminpresets/sensiblesettings`: a site list can
+  only add (RES-04).
+- Off production, the matrix search hides forced values that are a password type, secret by the shared rule, or
+  outside the admin tree: empty prefill, found by name only. A setting that throws while applied gets its previous
+  value back (RES-05).
+- The verbose log hides PostgreSQL dollar-quoted bodies and MySQL double-quoted strings, with the same rule as
+  `split_sql()` for the character before a `$` (RES-06).
+- Environment bar texts in setting descriptions are neutral to Markdown (core renders `[text](javascript:...)` as a
+  link even after `s()`), without garbling apostrophes; the safety messages redact the site URL; the logged URL carries no control characters
+  (RES-07).
+- `clean.log` is created under umask 0077 and an existing log wider than `$CFG->filepermissions & 0660` is
+  corrected (silently when another user owns it); the custom SQL settings warn when two Environment bar environments share a name (RES-08).
+
+### Declined
+
+- RES-08.1 and RES-08.4: as in 2026120200 (fleet rule; refuted or kept on purpose).
+
 ## [2026120200] - 2026-12-02 (fork 2026010126+uai.2)
 
 Fixes of the external security audit of 2026-12-02 (SEC-01 to SEC-08). **Upgrade:** copies that use the custom

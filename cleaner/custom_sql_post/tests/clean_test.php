@@ -278,4 +278,70 @@ final class clean_test extends advanced_testcase {
         $this->assertStringContainsString('<a href="https://plain.example.com/a&quot;onmouseover=&quot;alert(1)">', $plain);
         $this->assertStringNotContainsString('s3cr3t', $plain);
     }
+
+    /**
+     * The descriptions of the per-environment settings are neutral to Markdown, which core applies to them, in
+     * the link text and in the plain text alike; the name of a duplicated environment is warned about, escaped.
+     */
+    public function test_settings_are_neutral_to_markdown_and_warn_about_duplicate_names(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        require_once($CFG->libdir . '/weblib.php');
+        $this->setAdminUser();
+        $this->set_environments([
+            'Linked' => 'https://[click](javascript:alert(1))@x.example.com/[click](javascript:alert(1))',
+            'Plain' => 'ftp://[click](javascript:alert(1))',
+        ]);
+
+        $page = admin_get_root(true, true)->locate('cleaner_custom_sql_post');
+        $html = [];
+        foreach ($page->settings as $setting) {
+            $html[$setting->name] = markdown_to_html((string) $setting->description);
+        }
+        foreach (['Linked', 'Plain'] as $name) {
+            $desc = $html[clean::get_env_config_key($name)];
+            $this->assertStringNotContainsString('href="javascript', $desc, $name);
+            $this->assertStringContainsString('&#91;click&#93;', $desc, $name);
+            $this->assertSame(
+                $name === 'Linked' ? 1 : 0,
+                substr_count($desc, '<a '),
+                $name
+            );
+        }
+        // Control: no duplicate, no warning.
+        $this->assertArrayNotHasKey('env_duplicates', $html);
+
+        // Two environments of one name share one key: a warning names them, escaped and neutral to Markdown.
+        $records = [
+            (object) ['showtext' => 'Twin <b>[x](javascript:alert(1))', 'matchpattern' => 'https://a.example.com'],
+            (object) ['showtext' => 'Twin <b>[x](javascript:alert(1))', 'matchpattern' => 'https://b.example.com'],
+            (object) ['showtext' => 'Single', 'matchpattern' => 'https://c.example.com'],
+        ];
+        \core\di::set(
+            \local_datacleaner\local\envbar::class,
+            new \local_datacleaner\fake_envbar('https://prod.example.com', $records)
+        );
+        $page = admin_get_root(true, true)->locate('cleaner_custom_sql_post');
+        $warning = null;
+        foreach ($page->settings as $setting) {
+            if ($setting->name === 'env_duplicates') {
+                $warning = markdown_to_html((string) $setting->description);
+            }
+        }
+        $this->assertNotNull($warning);
+        $this->assertStringNotContainsString('<b>', $warning);
+        $this->assertStringNotContainsString('<a', $warning);
+        $this->assertStringContainsString('Twin', $warning);
+        $this->assertStringNotContainsString('Single', $warning);
+    }
+
+    /**
+     * The line that names the environment a wash runs for carries no control character of its URL.
+     */
+    public function test_verbose_line_has_no_control_characters(): void {
+        $this->set_environment($this->this_host() . '/a' . "\n" . 'FORGED LINE');
+        $this->sql_ran(['dryrun' => true, 'verbose' => true], $output);
+        $this->assertStringContainsString('/a FORGED LINE', $output);
+        $this->assertStringNotContainsString("\nFORGED LINE", $output);
+    }
 }
