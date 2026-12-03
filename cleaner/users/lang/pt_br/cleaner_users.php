@@ -22,12 +22,22 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['keepkeptusersmfa'] = 'Manter os fatores de MFA dos usuários mantidos';
+$string['keepkeptusersmfa_desc'] = 'Define se a limpeza deixa como estavam na produção os fatores de autenticação em várias etapas (MFA) dos usuários que ela não limpa.
+
+* Desmarcado (o padrão): todo fator de MFA, código pendente e registro de verificação de todo usuário é removido, inclusive dos usuários mantidos.
+* Marcado: os usuários mantidos (administradores do site enquanto "Manter administradores do site sem alteração" estiver marcado, e os usuários em "Nomes de usuário que não são administradores do site") ficam com os seus; os fatores dos usuários limpos e dos usuários que não existem mais são removidos do mesmo jeito.
+* Em ambos os casos, os tokens de web service e de REST, as chaves privadas, os dispositivos móveis, o histórico de senhas, os pedidos de redefinição de senha, os logins OAuth 2 vinculados e os tokens de atualização OAuth 2 de todos os usuários são removidos.
+
+**Exemplo**: marque numa cópia que exige MFA, para que os administradores mantidos ainda consigam entrar; deixe desmarcado, e desligue a ferramenta de MFA nesse ambiente pela matriz de ambientes, numa cópia entregue a um fornecedor.
+
+Vale só quando a ferramenta de MFA está instalada.';
 $string['keepprofiledata'] = 'Manter os dados de perfil dos usuários limpos';
 $string['keepprofiledata_desc'] = 'Define se a limpeza deixa como estavam na produção os valores dos campos de perfil personalizados, as descrições das fotos de perfil e as trocas de endereço de email pendentes dos usuários que ela limpa.
 
 * Desmarcado (o padrão): esses valores são removidos de todo usuário limpo.
 * Marcado: eles ficam; nomes, endereços e os demais campos embaralhados são limpos do mesmo jeito.
-* Em ambos os casos, os tokens de web service e de REST, as chaves privadas, os dispositivos móveis, os fatores de MFA, o histórico de senhas, os pedidos de redefinição de senha, os logins OAuth 2 vinculados e os tokens de atualização OAuth 2 dos usuários limpos são removidos.
+* Em ambos os casos, os tokens de web service e de REST, as chaves privadas, os dispositivos móveis, o histórico de senhas, os pedidos de redefinição de senha, os logins OAuth 2 vinculados e os tokens de atualização OAuth 2 de todos os usuários são removidos, e os fatores de MFA também (veja "Manter os fatores de MFA dos usuários mantidos").
 
 **Exemplo**: deixe desmarcado numa cópia entregue a desenvolvedores ou a um fornecedor; marque numa cópia interna em que testadores conferem um relatório baseado num campo de perfil personalizado.
 

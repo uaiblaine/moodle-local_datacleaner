@@ -563,6 +563,40 @@ final class matrix_test extends advanced_testcase {
     }
 
     /**
+     * Off production a forced value the shared rule calls secret, or one outside the admin tree, gets an empty
+     * prefill and is matched by name only, in the admin tree loop and in the config_plugins loop; a forced
+     * ordinary tree value is still shown.
+     */
+    public function test_search_forced_non_password_secret_and_non_tree_value(): void {
+        global $CFG;
+        \local_datacleaner\local\secrets::reset_caches();
+        $this->set_production(false);
+
+        // Tree loop: a plain text setting that the site's list declares secret, forced in config.php.
+        set_config('sensiblesettings', self::CORE_NON_SECRET . '@@none', 'adminpresets');
+        $CFG->config_php_settings[self::CORE_NON_SECRET] = 'forcedsecretvalue';
+        $CFG->{self::CORE_NON_SECRET} = 'forcedsecretvalue';
+        $this->assertSame('', matrix::search(self::CORE_NON_SECRET)['core'][self::CORE_NON_SECRET]->value);
+        $this->assertArrayNotHasKey(self::CORE_NON_SECRET, matrix::search('forcedsecretvalue')['core'] ?? []);
+
+        // Config_plugins loop: a forced value of a setting the admin tree does not have.
+        set_config('unittestforcedplain', 'dbvalue', self::NON_TREE_PLUGIN);
+        $CFG->forced_plugin_settings[self::NON_TREE_PLUGIN]['unittestforcedplain'] = 'forcednontree';
+        $found = matrix::search('unittestforcedplain');
+        $this->assertSame('', $found[self::NON_TREE_PLUGIN]['unittestforcedplain']->value);
+        $this->assertArrayNotHasKey('unittestforcedplain', matrix::search('forcednontree')[self::NON_TREE_PLUGIN] ?? []);
+
+        // Control: a forced ordinary setting of the tree is shown, and found by its value (core shows it read-only).
+        set_config('sensiblesettings', '', 'adminpresets');
+        \local_datacleaner\local\secrets::reset_caches();
+        $CFG->config_php_settings['defaultcity'] = 'Paris';
+        $CFG->defaultcity = 'Paris';
+        $this->assertSame('Paris', matrix::search('defaultcity')['core']['defaultcity']->value);
+        // Control: the secret setting is shown again once nothing calls it secret.
+        $this->assertSame('forcedsecretvalue', matrix::search(self::CORE_NON_SECRET)['core'][self::CORE_NON_SECRET]->value);
+    }
+
+    /**
      * A setting outside the admin tree that is already in the matrix is listed only under the saved items.
      */
     public function test_search_non_tree_saved_row_not_displayed_twice(): void {
@@ -722,6 +756,84 @@ final class matrix_test extends advanced_testcase {
         unset_config('minpasswordlength');
         $this->run_cleaner([]);
         $this->assertFalse(get_config('core', 'minpasswordlength'));
+    }
+
+    /**
+     * Which method of the setting double throws.
+     *
+     * @return array
+     */
+    public static function throwing_methods(): array {
+        return ['write_setting' => ['write_setting'], 'get_setting' => ['get_setting']];
+    }
+
+    /**
+     * A setting that throws while its stored value is written through it leaves the previous value (or none),
+     * and the exception goes on to the caller.
+     *
+     * @param string $method The method of the setting double that throws.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('throwing_methods')]
+    public function test_apply_restores_a_value_when_the_setting_throws(string $method): void {
+        $setting = new class ('minpasswordlength', 'Min', '', 8) extends \admin_setting_configtext {
+            /** @var string The method that throws. */
+            public $throwin = '';
+
+            /**
+             * Throw, or write.
+             *
+             * @param mixed $data The data.
+             * @return string
+             */
+            public function write_setting($data) {
+                if ($this->throwin === 'write_setting') {
+                    throw new \RuntimeException('boom');
+                }
+                return '';
+            }
+
+            /**
+             * Throw, or read.
+             *
+             * @return mixed
+             */
+            public function get_setting() {
+                if ($this->throwin === 'get_setting') {
+                    throw new \RuntimeException('boom');
+                }
+                return parent::get_setting();
+            }
+        };
+        $page = new \admin_settingpage('unittestpage', 'Page');
+        $page->add($setting);
+        $tree = $this->createMock(\admin_root::class);
+        $tree->method('search')->willReturn([(object) ['page' => $page]]);
+        $apply = new \ReflectionMethod(clean::class, 'apply_value');
+        $row = (object) ['plugin' => 'core', 'config' => 'minpasswordlength', 'value' => '12'];
+
+        set_config('minpasswordlength', 8);
+        $setting->throwin = $method;
+        try {
+            $apply->invoke(null, $tree, clone $row, false);
+            $this->fail('The exception of the setting must reach the caller.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('boom', $e->getMessage());
+        }
+        $this->assertSame('8', get_config('core', 'minpasswordlength'));
+
+        // With no previous value the setting is unset again.
+        unset_config('minpasswordlength');
+        try {
+            $apply->invoke(null, $tree, clone $row, false);
+            $this->fail('The exception of the setting must reach the caller.');
+        } catch (\RuntimeException $e) {
+            $this->assertFalse(get_config('core', 'minpasswordlength'));
+        }
+
+        // Control: the same value is kept when the setting does not throw.
+        $setting->throwin = '';
+        $apply->invoke(null, $tree, clone $row, false);
+        $this->assertSame('12', get_config('core', 'minpasswordlength'));
     }
 
     /**

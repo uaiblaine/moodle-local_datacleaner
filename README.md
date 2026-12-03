@@ -50,7 +50,8 @@ What an administrator needs to know before installing it:
   `local_datacleaner/enable_postwash` (Enable postwash). The environment matrix has an options page with
   `cleaner_environment_matrix/keepotherenvironments` (Keep the other environments' values, off by
   default; the custom SQL cleaner follows it for its per-environment SQL). The users cleaner has
-  `cleaner_users/keepprofiledata` (Keep profile data of cleaned users, off by default) and the core cleaner
+  `cleaner_users/keepprofiledata` (Keep profile data of cleaned users, off by default) and
+  `cleaner_users/keepkeptusersmfa` (Keep MFA factors of kept users, off by default) and the core cleaner
   `cleaner_core/keepmessages` (Keep messages and notifications, off by default). Each cleaner has its own settings page and an enabled flag (`cleaner_<name>/enabled`); a
   cleaner whose flag is off does not run.
 - **Scheduled tasks.** `local_datacleaner\task\postwash` ("Data cleaner postwash task", 02:00 on
@@ -226,7 +227,8 @@ cleaners must add it.
 
 The post-wash SQL cleaner keeps one SQL text per Environment bar environment, under a key made of the
 environment's name and a short hash of it, so two names that differ only in punctuation or accents never
-share one. Upgrading renames an older key only when a single environment maps to it; a key several
+share one; two environments with the same name still share one, and the settings page warns about it, so
+give every environment a distinct name. Upgrading renames an older key only when a single environment maps to it; a key several
 environments shared is left as it was and the upgrade prints it (read it with `admin/cli/cfg.php`). At the
 end of a wash the SQL of the other environments is deleted, unless the matrix keeps the other environments'
 values (`--reset` deletes it anyway). The SQL is split on semicolons outside quotes and comments; MySQL
@@ -247,7 +249,9 @@ Enable the sub-plugin options to clean the corresponding data area.
 
 Enable this sub-plugin to clean core configuration settings. It also removes the site's OAuth 2 access
 tokens and blanks the system account refresh tokens and the OAuth 2 issuers' client secrets (reconnect the
-OAuth 2 services on the copy), and, unless "Keep messages and notifications" is on, empties messages,
+OAuth 2 services on the copy), disables the AI providers, SMS gateways and payment gateways and empties their
+configuration, empties the LTI shared secrets and consumer keys (tool types, activities, tool proxies,
+enrol_lti tools and consumers) and deletes every user's login lockout secret (re-enter those keys on the copy), and, unless "Keep messages and notifications" is on, empties messages,
 notifications and individual and self conversations (a group's conversation keeps its members). A dry run
 prints row counts per table, never values.
 
@@ -284,11 +288,14 @@ Remove courses older than a specific number of days and/or in specific categorie
 
 Enable this sub-plugin to anonymise user data. This has its own Settings page.
 
-For the cleaned users only (never site administrators or the users kept by name), it always removes their
-web service and REST tokens, private keys, mobile devices, MFA factors and secrets, password history and reset
-requests, linked OAuth 2 logins, OAuth 2 and backpack tokens, and blanks their confirmation secret. Unless
-"Keep profile data of cleaned users" is on, it also removes their custom profile field values, profile picture
-description and pending email change. Scrambled accounts never receive a kept user's alternate names,
+For every user, site administrators and the users kept by name included, it always removes web service
+and REST tokens, private keys, mobile devices, password history and reset requests, linked OAuth 2 logins,
+OAuth 2 and backpack tokens, and blanks the confirmation secret; none of them is needed to sign in on the
+copy. MFA factors and secrets go for every user too, unless "Keep MFA factors of kept users" is on: on a copy
+that enforces MFA, either tick it or turn `tool_mfa` off for that environment through the matrix, or the kept
+administrators cannot sign in. Rows of users already deleted (on MySQL and MariaDB the users removal leaves
+them) go as well. Unless "Keep profile data of cleaned users" is on, it also removes the cleaned users' custom
+profile field values, profile picture description and pending email change. Scrambled accounts never receive a kept user's alternate names,
 department, institution, address or city. A dry run prints row counts per table, never values.
 
 #### Clean grades:

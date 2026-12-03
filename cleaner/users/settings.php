@@ -55,3 +55,12 @@ $settings->add(
         0
     )
 );
+
+$settings->add(
+    new admin_setting_configcheckbox(
+        'cleaner_users/keepkeptusersmfa',
+        new lang_string('keepkeptusersmfa', 'cleaner_users'),
+        new lang_string('keepkeptusersmfa_desc', 'cleaner_users'),
+        0
+    )
+);

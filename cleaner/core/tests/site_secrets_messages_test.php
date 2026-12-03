@@ -19,7 +19,8 @@ namespace cleaner_core;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * Tests of the site-level OAuth 2 credentials and the messaging tables the core cleaner empties.
+ * Tests of the site-level OAuth 2 credentials, the AI, SMS, payment and LTI secrets and the messaging tables the
+ * core cleaner empties.
  *
  * @package    cleaner_core
  * @copyright  2026 Anderson Blaine
@@ -208,5 +209,217 @@ final class site_secrets_messages_test extends \advanced_testcase {
         // Control: the same run without dry run empties them.
         $this->run_cleaner();
         $this->assertSame(0, $DB->count_records('messages'));
+    }
+
+    /**
+     * Insert one instance in each integration table, with a config holding a key and the enabled flag on.
+     *
+     * @return int[] The ids, keyed by table.
+     */
+    private function add_integrations(): array {
+        global $DB;
+
+        $now = time();
+        $ids = [];
+        $ids['ai_providers'] = (int) $DB->insert_record('ai_providers', (object) [
+            'name' => 'AI', 'provider' => 'aiprovider_openai\\provider', 'enabled' => 1,
+            'config' => '{"apikey":"production ai key"}', 'actionconfig' => '{"x":{"enabled":true}}',
+        ]);
+        $ids['sms_gateways'] = (int) $DB->insert_record('sms_gateways', (object) [
+            'name' => 'SMS', 'gateway' => 'smsgateway_aws\\gateway', 'enabled' => 1,
+            'config' => '{"api_secret":"production sms secret"}',
+        ]);
+        $accountid = (int) $DB->insert_record('payment_accounts', (object) [
+            'name' => 'Account', 'idnumber' => '', 'contextid' => SYSCONTEXTID, 'enabled' => 1,
+            'timecreated' => $now, 'timemodified' => $now,
+        ]);
+        $ids['payment_gateways'] = (int) $DB->insert_record('payment_gateways', (object) [
+            'accountid' => $accountid, 'gateway' => 'paypal', 'enabled' => 1,
+            'config' => '{"secret":"production payment secret"}', 'timecreated' => $now, 'timemodified' => $now,
+        ]);
+        return $ids;
+    }
+
+    /**
+     * Insert an LTI tool type with a shared secret and another setting, and a manual LTI activity with a secret.
+     *
+     * @return array The type id and the activity id.
+     */
+    private function add_lti(): array {
+        global $DB;
+
+        $now = time();
+        $typeid = (int) $DB->insert_record('lti_types', (object) [
+            'name' => 'Tool', 'baseurl' => 'https://tool.example', 'state' => 1, 'course' => 1, 'coursevisible' => 1,
+            'createdby' => 2, 'timecreated' => $now, 'timemodified' => $now,
+        ]);
+        $types = [
+            'password' => 'production lti secret',
+            'resourcekey' => 'consumer key',
+            'toolurl' => 'https://tool.example/launch',
+        ];
+        foreach ($types as $name => $value) {
+            $DB->insert_record('lti_types_config', (object) ['typeid' => $typeid, 'name' => $name, 'value' => $value]);
+        }
+        $course = $this->getDataGenerator()->create_course();
+        $activityid = (int) $DB->insert_record('lti', (object) [
+            'course' => $course->id, 'name' => 'Activity', 'timecreated' => $now, 'timemodified' => $now,
+            'typeid' => 0, 'toolurl' => 'https://tool.example', 'password' => 'production activity secret',
+            'resourcekey' => 'activity key',
+        ]);
+        return [$typeid, $activityid];
+    }
+
+    /**
+     * Insert the other LTI secrets and the lockout secret preference of two users, each beside a row that stays.
+     *
+     * @return array Ids: proxy, tool, consumer, and the preference rows of the lockout secret and the control.
+     */
+    private function add_more_secrets(): array {
+        global $DB;
+
+        $now = time();
+        $ids = [];
+        $ids['proxy'] = (int) $DB->insert_record('lti_tool_proxies', (object) [
+            'name' => 'Proxy', 'state' => 1, 'secret' => 'proxy secret', 'capabilityoffered' => '', 'serviceoffered' => '',
+            'createdby' => 2, 'timecreated' => $now, 'timemodified' => $now,
+        ]);
+        $course = $this->getDataGenerator()->create_course();
+        $ids['tool'] = (int) $DB->insert_record('enrol_lti_tools', (object) [
+            'enrolid' => 1, 'contextid' => \context_course::instance($course->id)->id, 'ltiversion' => 'LTI-1p3',
+            'institution' => 'Inst', 'lang' => 'en', 'timezone' => '99', 'maxenrolled' => 0, 'maildisplay' => 2,
+            'city' => '', 'country' => '', 'gradesync' => 0, 'gradesynccompletion' => 0, 'membersync' => 0,
+            'membersyncmode' => 0, 'roleinstructor' => 1, 'rolelearner' => 1, 'secret' => 'tool secret',
+            'timecreated' => $now, 'timemodified' => $now,
+        ]);
+        $ids['consumer'] = (int) $DB->insert_record('enrol_lti_lti2_consumer', (object) [
+            'name' => 'Consumer', 'consumerkey256' => 'public-consumer-key', 'secret' => 'consumer secret',
+            'protected' => 0, 'enabled' => 1, 'created' => $now, 'updated' => $now,
+        ]);
+        $first = $this->getDataGenerator()->create_user();
+        $second = $this->getDataGenerator()->create_user();
+        set_user_preference('login_lockout_secret', 'lockout secret one', $first);
+        set_user_preference('login_lockout_secret', 'lockout secret two', $second);
+        set_user_preference('auth_forcepasswordchange', '1', $first);
+        $ids['control'] = (int) $DB->get_field(
+            'user_preferences',
+            'id',
+            ['userid' => $first->id, 'name' => 'auth_forcepasswordchange']
+        );
+        return $ids;
+    }
+
+    /**
+     * The tool proxy, enrol_lti tool and consumer secrets are emptied (the consumer key stays), and the lockout
+     * secret preference of every user goes.
+     */
+    public function test_other_lti_secrets_and_lockout_secret_go(): void {
+        global $DB;
+
+        $ids = $this->add_more_secrets();
+        set_config('keepmessages', 1, 'cleaner_core');
+
+        $this->run_cleaner();
+
+        $this->assertSame('', (string) $DB->get_field('lti_tool_proxies', 'secret', ['id' => $ids['proxy']]));
+        $this->assertSame('', (string) $DB->get_field('enrol_lti_tools', 'secret', ['id' => $ids['tool']]));
+        $this->assertSame('', $DB->get_field('enrol_lti_lti2_consumer', 'secret', ['id' => $ids['consumer']]));
+        $this->assertSame(0, $DB->count_records('user_preferences', ['name' => 'login_lockout_secret']));
+        // Control: the rows stay, with their other columns.
+        $this->assertSame('Proxy', $DB->get_field('lti_tool_proxies', 'name', ['id' => $ids['proxy']]));
+        $this->assertSame('Inst', $DB->get_field('enrol_lti_tools', 'institution', ['id' => $ids['tool']]));
+        $this->assertSame(
+            'public-consumer-key',
+            $DB->get_field('enrol_lti_lti2_consumer', 'consumerkey256', ['id' => $ids['consumer']])
+        );
+        $this->assertTrue($DB->record_exists('user_preferences', ['id' => $ids['control']]));
+    }
+
+    /**
+     * The AI providers, SMS gateways and payment gateways are disabled and their configuration emptied to '{}',
+     * which core's readers decode; the instances stay.
+     */
+    public function test_integrations_are_disabled_and_emptied(): void {
+        global $DB;
+
+        $ids = $this->add_integrations();
+        set_config('keepmessages', 1, 'cleaner_core');
+
+        $this->run_cleaner();
+
+        foreach ($ids as $table => $id) {
+            $row = $DB->get_record($table, ['id' => $id], '*', MUST_EXIST);
+            $this->assertSame('{}', $row->config, $table);
+            $this->assertEquals(0, $row->enabled, $table);
+            $this->assertSame([], json_decode($row->config, true), $table);
+        }
+        // Control: the instances stay with their names; actionconfig holds no key and stays.
+        $this->assertSame('AI', $DB->get_field('ai_providers', 'name', ['id' => $ids['ai_providers']]));
+        $actionconfig = $DB->get_field('ai_providers', 'actionconfig', ['id' => $ids['ai_providers']]);
+        $this->assertSame('{"x":{"enabled":true}}', $actionconfig);
+        $this->assertSame('SMS', $DB->get_field('sms_gateways', 'name', ['id' => $ids['sms_gateways']]));
+        $this->assertSame('paypal', $DB->get_field('payment_gateways', 'gateway', ['id' => $ids['payment_gateways']]));
+    }
+
+    /**
+     * The LTI shared secrets go, the other LTI settings stay.
+     */
+    public function test_lti_secrets_are_emptied(): void {
+        global $DB;
+
+        [$typeid, $activityid] = $this->add_lti();
+        set_config('keepmessages', 1, 'cleaner_core');
+
+        $this->run_cleaner();
+
+        $this->assertSame('', $DB->get_field('lti_types_config', 'value', ['typeid' => $typeid, 'name' => 'password']));
+        $this->assertSame('', (string) $DB->get_field('lti', 'password', ['id' => $activityid]));
+        $this->assertSame('', $DB->get_field('lti_types_config', 'value', ['typeid' => $typeid, 'name' => 'resourcekey']));
+        $this->assertSame('', (string) $DB->get_field('lti', 'resourcekey', ['id' => $activityid]));
+        // Control: other settings of the type and the activity are untouched.
+        $this->assertSame('https://tool.example/launch', $DB->get_field('lti_types_config', 'value', [
+            'typeid' => $typeid, 'name' => 'toolurl',
+        ]));
+        $this->assertSame('https://tool.example', $DB->get_field('lti', 'toolurl', ['id' => $activityid]));
+    }
+
+    /**
+     * A dry run counts the integration rows and the LTI secrets, prints no value and writes nothing.
+     */
+    public function test_integrations_dry_run_counts_and_writes_nothing(): void {
+        global $DB;
+
+        $ids = $this->add_integrations();
+        [$typeid, $activityid] = $this->add_lti();
+        $extra = $this->add_more_secrets();
+
+        $output = $this->run_cleaner(true);
+
+        $this->assertStringContainsString('- ai_providers: 1', $output);
+        $this->assertStringContainsString('- sms_gateways: 1', $output);
+        $this->assertStringContainsString('- payment_gateways: 1', $output);
+        $this->assertStringContainsString('- lti_types_config.value: 2', $output);
+        $this->assertStringContainsString('- lti.password: 1', $output);
+        $this->assertStringContainsString('- lti.resourcekey: 1', $output);
+        $this->assertStringContainsString('- lti_tool_proxies.secret: 1', $output);
+        $this->assertStringContainsString('- enrol_lti_tools.secret: 1', $output);
+        $this->assertStringContainsString('- enrol_lti_lti2_consumer.secret: 1', $output);
+        $this->assertStringContainsString('- user_preferences.name: 2', $output);
+        $this->assertSame(2, $DB->count_records('user_preferences', ['name' => 'login_lockout_secret']));
+        $this->assertSame('proxy secret', $DB->get_field('lti_tool_proxies', 'secret', ['id' => $extra['proxy']]));
+        $this->assertStringNotContainsString('production', $output);
+        $this->assertSame(
+            '{"apikey":"production ai key"}',
+            $DB->get_field('ai_providers', 'config', ['id' => $ids['ai_providers']])
+        );
+        $this->assertEquals(1, $DB->get_field('sms_gateways', 'enabled', ['id' => $ids['sms_gateways']]));
+        $this->assertSame(
+            'production lti secret',
+            $DB->get_field('lti_types_config', 'value', ['typeid' => $typeid, 'name' => 'password'])
+        );
+        $this->assertSame('production activity secret', $DB->get_field('lti', 'password', ['id' => $activityid]));
+        // Control: the same run without dry run changes them.
+        $this->run_cleaner();
+        $this->assertSame('{}', $DB->get_field('sms_gateways', 'config', ['id' => $ids['sms_gateways']]));
     }
 }

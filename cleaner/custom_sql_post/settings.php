@@ -49,18 +49,37 @@ $settings->add(
 $envbar = \core\di::get(\local_datacleaner\local\envbar::class);
 if ($envbar->is_installed()) {
     $environments = $envbar->get_records();
+    // Two environments of one name share one SQL key: the SQL saved for one runs on the other.
+    $counts = array_count_values(array_map(fn($env) => (string) $env->showtext, $environments));
+    $duplicates = [];
+    foreach ($counts as $name => $count) {
+        if ($count > 1) {
+            $duplicates[] = \local_datacleaner\lib::markdown_safe((string) $name);
+        }
+    }
+    if ($duplicates) {
+        $settings->add(
+            new admin_setting_heading(
+                'cleaner_custom_sql_post/env_duplicates',
+                '',
+                new lang_string('duplicateenvironments', 'cleaner_custom_sql_post', implode(', ', $duplicates))
+            )
+        );
+    }
     foreach ($environments as $env) {
         $key = \cleaner_custom_sql_post\clean::get_env_config_key((string) $env->showtext);
-        // Core prints a setting's title and description as HTML, and the Environment bar's names and URLs are
-        // typed by its editors: escape both, drop a URL's credentials, and link only an http(s) address.
-        $url = s(\local_datacleaner\lib::redact_url((string) $env->matchpattern));
+        // Core prints a setting's title as HTML and its description through markdown_to_html(), and the Environment
+        // bar's names and URLs are typed by its editors: escape the title, make the description neutral to HTML and
+        // to Markdown, drop a URL's credentials, and link only an http(s) address.
+        $redacted = \local_datacleaner\lib::redact_url((string) $env->matchpattern);
+        $url = (object) ['url' => s($redacted), 'text' => \local_datacleaner\lib::markdown_safe($redacted)];
         $islink = \local_datacleaner\lib::normalise_url((string) $env->matchpattern) !== null;
         $desc = $islink ? 'sqlenvironment_desc' : 'sqlenvironmenttext_desc';
         $settings->add(
             new \local_datacleaner\admin_setting_sql_textarea(
                 'cleaner_custom_sql_post/' . $key,
                 new lang_string('sqlenvironment', 'cleaner_custom_sql_post', s($env->showtext)),
-                new lang_string($desc, 'cleaner_custom_sql_post', $url),
+                new lang_string($desc, 'cleaner_custom_sql_post', $desc === 'sqlenvironment_desc' ? $url : $url->text),
                 '',
                 PARAM_RAW
             )

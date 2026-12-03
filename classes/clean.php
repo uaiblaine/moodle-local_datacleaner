@@ -42,6 +42,9 @@ abstract class clean {
     /** @var int Seconds a wash lock lives before a lock factory with expiry may reclaim it (a week). */
     const WASH_LOCK_LIFETIME = 604800;
 
+    /** @var string Bracket body of the characters after which a `$` runs on an identifier and opens no dollar quote. */
+    const DOLLAR_QUOTE_PREVIOUS = 'A-Za-z0-9_$';
+
     /**
      * Time of the last status line of each running task, keyed by task name.
      *
@@ -479,6 +482,8 @@ abstract class clean {
      *
      * The verbose output, which reaches clean.log, the config log and the task log, prints each statement with
      * its placeholders and never the parameters: SQL typed into a setting may carry a password in a literal.
+     * Text that {@see split_sql()} copies as it is can carry one too, so the printed copy hides it, see
+     * {@see loggable_statement()}.
      * The split runs in a dry run too, so a statement {@see split_sql()} refuses is refused there as well.
      *
      * @param  string $sql
@@ -493,7 +498,7 @@ abstract class clean {
         $statements = self::split_sql((string) $sql);
         if ($verbose) {
             foreach ($statements as [$statement]) {
-                mtrace("Executing: {$statement}");
+                mtrace('Executing: ' . self::loggable_statement($statement));
             }
         }
 
@@ -506,6 +511,37 @@ abstract class clean {
             $DB->execute($statement, $params);
         }
         $transaction->allow_commit();
+    }
+
+    /**
+     * A statement from {@see split_sql()} as it may be printed or logged: the text that parser copies unbound
+     * and that can hold a value is replaced with a marker.
+     *
+     * Single-quoted literals are already bound parameters. What stays is a PostgreSQL dollar-quoted body
+     * (`$$ ... $$`, `$tag$ ... $tag$`, a string whatever it holds) and, on MySQL and MariaDB, a double-quoted
+     * string. A double-quoted name on PostgreSQL is an identifier and stays. Only the logged copy changes; the
+     * statement that runs is the one split_sql() returned.
+     *
+     * @param string $statement One statement from {@see split_sql()}.
+     * @param string|null $dbfamily The database family; the site's when null.
+     * @return string The statement with those bodies replaced by [hidden].
+     */
+    public static function loggable_statement(string $statement, ?string $dbfamily = null): string {
+        global $DB;
+
+        $dbfamily ??= $DB->get_dbfamily();
+        if ($dbfamily === 'postgres') {
+            // An unclosed body runs to the end, as split_sql() copies it.
+            return preg_replace_callback(
+                '/(?<![' . self::DOLLAR_QUOTE_PREVIOUS . '])\$([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*|)\$.*?(?:\$\1\$|\z)/s',
+                fn($m) => '$' . $m[1] . '$[hidden]$' . $m[1] . '$',
+                $statement
+            );
+        }
+        if ($dbfamily === 'mysql') {
+            return preg_replace('/"(?:[^"\\\\]|\\\\.|"")*(?:"|\z)/s', '"[hidden]"', $statement);
+        }
+        return $statement;
     }
 
     /**
@@ -653,7 +689,7 @@ abstract class clean {
             // A dollar quote opens only where an identifier does not run on ($1 and a$b$c are not one).
             if (
                 $postgres && $char === '$'
-                && ($current === '' || !preg_match('/[A-Za-z0-9_$]/', substr($current, -1)))
+                && ($current === '' || !preg_match('/[' . self::DOLLAR_QUOTE_PREVIOUS . ']/', substr($current, -1)))
                 && preg_match('/\G\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$/', $sql, $tag, 0, $i)
             ) {
                 $end = strpos($sql, $tag[0], $i + strlen($tag[0]));
@@ -815,7 +851,8 @@ abstract class clean {
      * Append text to $CFG->dataroot/datacleaner/clean.log, creating it with the site's file permissions.
      *
      * file_put_contents() creates a file with the process umask, which may let every local user read a log that
-     * names hosts, database users and the statements a wash ran.
+     * names hosts, database users and the statements a wash ran: the file is created under a restrictive umask
+     * and its mode is brought down to $CFG->filepermissions & 0660 whenever it has any other bit.
      *
      * @param string $text The text to append.
      */
@@ -824,11 +861,21 @@ abstract class clean {
         self::make_log_directory();
         $file = "{$CFG->dataroot}/datacleaner/clean.log";
         $created = !file_exists($file);
-        file_put_contents($file, $text, FILE_APPEND);
-        if ($created) {
-            // The log names the database host and user and the SQL run: no world bit, whatever the site grants
-            // its other files (core's default filepermissions is 0666).
-            chmod($file, $CFG->filepermissions & 0660);
+        // A restrictive umask while the file may be created: no moment exists at which another local user can
+        // read it.
+        $umask = umask(0077);
+        try {
+            file_put_contents($file, $text, FILE_APPEND);
+        } finally {
+            umask($umask);
+        }
+        // The log names the database host and user and the SQL run: no world bit, whatever the site grants its
+        // other files (core's default filepermissions is 0666). A log that already existed keeps the mode it
+        // was created with, so one that has a bit outside the wanted mode is corrected too.
+        $wanted = $CFG->filepermissions & 0660;
+        if ($created || (fileperms($file) & 0777 & ~$wanted) !== 0) {
+            // Silenced: on a log another user owns chmod() cannot succeed, and its warning would repeat on every append.
+            @chmod($file, $wanted);
         }
     }
 

@@ -99,6 +99,79 @@ final class execute_sql_test extends advanced_testcase {
     }
 
     /**
+     * Text the splitter copies unbound is hidden from the logged copy: PostgreSQL dollar-quoted bodies, and
+     * double-quoted strings on MySQL and MariaDB; names, placeholders and the other family's text stay.
+     *
+     * @param string $family The database family.
+     * @param string $statement The statement as split_sql() returns it.
+     * @param string $expected The logged copy.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('loggable_statements')]
+    public function test_loggable_statement(string $family, string $statement, string $expected): void {
+        $this->assertSame($expected, clean::loggable_statement($statement, $family));
+    }
+
+    /**
+     * Statements and their logged copies.
+     *
+     * @return array
+     */
+    public static function loggable_statements(): array {
+        return [
+            'dollar anonymous' => ['postgres', 'DO $$ BEGIN PERFORM 1 /* S3cret */; END $$', 'DO $$[hidden]$$'],
+            'dollar tagged' => [
+                'postgres',
+                'SELECT $q$p4ss $$ inner$q$, $z$x$z$',
+                'SELECT $q$[hidden]$q$, $z$[hidden]$z$',
+            ],
+            'dollar unclosed' => ['postgres', 'SELECT $$ p4ss', 'SELECT $$[hidden]$$'],
+            'postgres double quote is a name' => [
+                'postgres',
+                'SELECT "col" FROM {config} WHERE a = ?',
+                'SELECT "col" FROM {config} WHERE a = ?',
+            ],
+            'dollar after a multibyte letter' => [
+                'postgres',
+                "SELECT \xc3\xa9\$a\$ secret \$a\$",
+                "SELECT \xc3\xa9\$a\$[hidden]\$a\$",
+            ],
+            'dollar after an ascii letter is no quote' => ['postgres', 'SELECT e$a$ secret', 'SELECT e$a$ secret'],
+            'postgres parameter is not a quote' => ['postgres', 'SELECT $1, a$b$c', 'SELECT $1, a$b$c'],
+            'mysql double quoted' => [
+                'mysql',
+                'UPDATE t SET a = "p4ss", b = "it""s \\" x"',
+                'UPDATE t SET a = "[hidden]", b = "[hidden]"',
+            ],
+            'mysql unclosed' => ['mysql', 'SELECT "p4ss', 'SELECT "[hidden]"'],
+            'mysql backtick name' => ['mysql', "SELECT \x60a\x60 FROM t WHERE b = ?", "SELECT \x60a\x60 FROM t WHERE b = ?"],
+            'mysql dollar text' => ['mysql', 'SELECT $$ x $$', 'SELECT $$ x $$'],
+        ];
+    }
+
+    /**
+     * A dollar-quoted body (PostgreSQL) or a double-quoted string (MySQL) typed into the SQL never reaches the
+     * verbose output of a real or dry run, and the statement still runs unchanged.
+     */
+    public function test_log_hides_unbound_bodies(): void {
+        global $DB;
+        if ($DB->get_dbfamily() === 'postgres') {
+            $sql = "INSERT INTO {config} (name, value) VALUES ('dcdollar', \$tag\$Dollar-Pw-1\$tag\$)";
+        } else if ($DB->get_dbfamily() === 'mysql') {
+            $sql = "INSERT INTO {config} (name, value) VALUES ('dcdollar', \"Dollar-Pw-1\")";
+        } else {
+            $this->markTestSkipped('Only PostgreSQL and MySQL family statements are covered.');
+        }
+        foreach ([true, false] as $dryrun) {
+            clean::set_options(['dryrun' => $dryrun, 'verbose' => true]);
+            $output = $this->run_sql($sql);
+            $this->assertStringContainsString('[hidden]', $output);
+            $this->assertStringNotContainsString('Dollar-Pw-1', $output);
+        }
+        // Control: the real run ran the statement as typed.
+        $this->assertSame('Dollar-Pw-1', $DB->get_field('config', 'value', ['name' => 'dcdollar']));
+    }
+
+    /**
      * Without the config.php flag the pre-wash SQL does not run and the run says why, also in a dry run; a value of
      * the same name in the database does not count. With the flag it runs (the control).
      */
@@ -139,5 +212,21 @@ final class execute_sql_test extends advanced_testcase {
             $output = ob_get_clean();
         }
         return $output;
+    }
+
+    /**
+     * A log owned by another user cannot be chmod()ed by the wash, and an unsilenced call would warn on every
+     * append. PHPUnit cannot own a file as another user, so the source is read: every chmod() of the log writer
+     * is silenced, and the control is that the call exists at all.
+     */
+    public function test_log_file_chmod_is_silenced(): void {
+        global $CFG;
+
+        $source = file_get_contents($CFG->dirroot . '/local/datacleaner/classes/clean.php');
+        $start = strpos($source, 'function append_to_log_file');
+        $this->assertNotFalse($start);
+        $body = substr($source, $start, strpos($source, "\n    }\n", $start) - $start);
+        $this->assertSame(1, preg_match_all('/\bchmod\(\$file/', $body));
+        $this->assertSame(1, preg_match_all('/@chmod\(\$file/', $body));
     }
 }
