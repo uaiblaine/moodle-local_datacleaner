@@ -22,6 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['duplicateenvironments'] = 'Ambientes de mesmo nome compartilham uma única configuração de SQL, então o SQL salvo para um roda nos outros: {$a}. Dê a cada ambiente do Environment bar um nome próprio.';
 $string['environmentsql'] = 'SQL por ambiente';
 $string['environmentsqlnote'] = 'Instale o <a href="https://github.com/catalyst/moodle-local_envbar">local_envbar</a> para configurar instruções SQL por ambiente.';
 $string['pluginname'] = 'Executar consulta personalizada no banco de dados na pós-lavagem';
@@ -29,5 +30,5 @@ $string['privacy:metadata'] = 'O plugin de consulta personalizada na pós-lavage
 $string['sql'] = 'SQL';
 $string['sql_desc'] = 'SQL a executar no final da pós-lavagem em todos os ambientes. O SQL desta configuração e das configurações por ambiente só roda quando o config.php define $CFG->local_datacleaner_allowcustomsql = true; o SQL gravado para os outros ambientes é excluído pela limpeza, a menos que a matriz de ambientes mantenha os valores dos outros ambientes.';
 $string['sqlenvironment'] = 'SQL para \'{$a}\'';
-$string['sqlenvironment_desc'] = 'SQL a executar no final da pós-lavagem somente quando rodando neste ambiente (<a href="{$a}">{$a}</a>).';
+$string['sqlenvironment_desc'] = 'SQL a executar no final da pós-lavagem somente quando rodando neste ambiente (<a href="{$a->url}">{$a->text}</a>).';
 $string['sqlenvironmenttext_desc'] = 'SQL a executar no final da pós-lavagem somente quando rodando neste ambiente ({$a}).';

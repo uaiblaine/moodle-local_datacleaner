@@ -180,6 +180,28 @@ class lib {
     }
 
     /**
+     * Text typed elsewhere (an Environment bar name or URL) made safe for an admin setting description.
+     *
+     * Core runs a description through markdown_to_html(), so HTML escaping is not enough: the text
+     * `[click](javascript:alert(1))` is a link there. This is s() followed by the numeric entity of every
+     * character Markdown (with Markdown Extra) acts on; the page shows the same text, and the Markdown parser
+     * sees none of its syntax. The entities s() itself wrote (`&amp;`, `&#039;`) pass through the second step
+     * untouched: escaping their `#` would show `&#35;039;`. Line breaks become spaces, because a list or
+     * heading marker opens a line.
+     *
+     * @param string $text The text.
+     * @return string The text for a description or a heading's information.
+     */
+    public static function markdown_safe(string $text): string {
+        $text = preg_replace('/\s*[\r\n]+\s*/', ' ', $text);
+        return preg_replace_callback(
+            '/&(?:#[0-9]+|[A-Za-z]+);|[\[\]()\x60*_!#<>\\\\{}|~+=-]/',
+            fn($m) => strlen($m[0]) > 1 ? $m[0] : '&#' . ord($m[0]) . ';',
+            s($text)
+        );
+    }
+
+    /**
      * Do two URLs name the same site, after {@see normalise_url()}?
      *
      * @param string|null $a A URL.
@@ -250,30 +272,32 @@ class lib {
 
         $reasons = [];
         $wwwroot = $CFG->wwwroot;
+        // The messages are printed and logged: no user or password of the URL goes into them.
+        $shown = self::redact_url($wwwroot);
 
         if (self::is_original_wwwroot_pinned()) {
             $pinned = self::get_pinned_original_wwwroot();
             if ($pinned === null) {
                 $reasons['error:pinnedwwwrootinvalid'] = get_string('error:pinnedwwwrootinvalid', 'local_datacleaner');
             } else if (self::same_site($wwwroot, $pinned)) {
-                $reasons['error:ispinnedwwwroot'] = get_string('error:ispinnedwwwroot', 'local_datacleaner', $wwwroot);
+                $reasons['error:ispinnedwwwroot'] = get_string('error:ispinnedwwwroot', 'local_datacleaner', $shown);
             }
             // The pin hides the stored URL from every reader, so look at it here: a config.php copied from a
             // staging site must not hide the production witness this database holds.
             if (self::same_site($wwwroot, self::get_stored_original_wwwroot())) {
-                $reasons['error:isoriginalwwwroot'] = get_string('error:isoriginalwwwroot', 'local_datacleaner', $wwwroot);
+                $reasons['error:isoriginalwwwroot'] = get_string('error:isoriginalwwwroot', 'local_datacleaner', $shown);
             }
         } else if (!$force) {
             $stored = self::get_stored_original_wwwroot();
             if ($stored === null) {
                 $reasons['error:nooriginalwwwroot'] = get_string('error:nooriginalwwwroot', 'local_datacleaner');
             } else if (self::same_site($wwwroot, $stored)) {
-                $reasons['error:isoriginalwwwroot'] = get_string('error:isoriginalwwwroot', 'local_datacleaner', $wwwroot);
+                $reasons['error:isoriginalwwwroot'] = get_string('error:isoriginalwwwroot', 'local_datacleaner', $shown);
             }
         }
 
         if (self::is_envbar_production()) {
-            $reasons['error:isenvbarproduction'] = get_string('error:isenvbarproduction', 'local_datacleaner', $wwwroot);
+            $reasons['error:isenvbarproduction'] = get_string('error:isenvbarproduction', 'local_datacleaner', $shown);
         }
 
         if (empty($CFG->config_php_settings[self::FLAG_KEY])) {

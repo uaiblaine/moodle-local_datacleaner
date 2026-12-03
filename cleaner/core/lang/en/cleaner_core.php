@@ -30,15 +30,18 @@ $string['keepmessages_desc'] = 'Whether the wash leaves the messages, conversati
 * Unticked (the default): every message, notification, read or deleted mark, message awaiting an email digest, and individual or self conversation is removed, the kept administrators\' included. A group\'s conversation stays with its members, without its messages.
 * Ticked: they all stay, with the words users wrote to each other.
 * Either way, the site\'s OAuth 2 access tokens, the system account refresh tokens and the OAuth 2 client secrets are removed, so an administrator of the copy connects the OAuth 2 services again.
+* Either way, the AI providers, SMS gateways and payment gateways are disabled with their configuration emptied, and the LTI shared secrets are emptied, so an administrator of the copy enters the keys and enables them again.
 
 **Example**: leave it unticked for any copy that people outside the production team use; tick it only to reproduce a messaging problem on a copy kept as private as production.';
 $string['messageskept'] = 'Messages, conversations and notifications are kept.';
 $string['pluginname'] = 'Cleanup core';
 $string['privacy:metadata'] = 'The cleaner core plugin does not store any personal data.';
+$string['willclearintegrations'] = 'Will disable the AI providers, SMS gateways and payment gateways and empty their configuration, and empty the LTI shared secrets.';
 $string['willclearmessages'] = 'Will empty the messages, conversations and notifications.';
 $string['willclearsecrets'] = 'Will remove the site\'s OAuth 2 tokens and client secrets.';
 $string['willdeletemuc'] = 'Will delete muc file.';
 $string['willtruncatetables'] = 'Will truncate {$a} tables.';
+$string['wouldclearintegrations'] = 'Would disable these AI providers, SMS gateways and payment gateways and empty their configuration, and empty these LTI shared secrets:';
 $string['wouldclearmessages'] = 'Would remove these messages, conversations and notifications:';
 $string['wouldclearsecrets'] = 'Would remove or blank these OAuth 2 credentials:';
 $string['woulddeletemuc'] = 'Would delete muc file.';

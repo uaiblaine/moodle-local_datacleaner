@@ -19,8 +19,9 @@ namespace cleaner_core;
 /**
  * Data cleaner class for core: empties a fixed list of core tables (sessions, events, adhoc tasks,
  * legacy messages, backup_*, stats_*, tool_monitor_*, webdav_locks_*), removes the site's OAuth 2
- * credentials, empties the messaging tables unless keepmessages is ticked, and can empty the MUC
- * configuration directory ($CFG->dataroot/muc).
+ * credentials, disables the AI providers, SMS gateways and payment gateways and empties their configuration,
+ * empties the LTI shared secrets and keys and deletes every user's lockout secret preference, empties the
+ * messaging tables unless keepmessages is ticked, and can empty the MUC configuration directory ($CFG->dataroot/muc).
  *
  * @package    cleaner_core
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
@@ -43,6 +44,51 @@ class clean extends \local_datacleaner\clean {
         ['oauth2_access_token', null],
         ['oauth2_system_account', 'refreshtoken'],
         ['oauth2_issuer', 'clientsecret'],
+    ];
+
+    /**
+     * Instances of external services whose configuration holds live keys, disabled and emptied on every wash.
+     *
+     * Every table has an enabled flag and a config column that core reads as JSON. The empty value is '{}':
+     * core_ai\provider and core_sms\gateway json_decode() the column into a typed property (an array and a
+     * stdClass), so '' would raise a TypeError on the copy's first read, while payment's own reader accepts either.
+     * ai_providers.actionconfig stays: it only holds which actions are switched on, and core reads '' there as
+     * the defaults, so no key lives in it.
+     */
+    const INTEGRATION_TABLES = ['ai_providers', 'sms_gateways', 'payment_gateways'];
+
+    /** @var string The value core accepts as an empty configuration of an integration. */
+    const EMPTY_CONFIG = '{}';
+
+    /**
+     * LTI shared secrets and keys emptied on every wash: [table, column holding the value, column naming the row
+     * or null, names of the rows to empty].
+     *
+     * mod_lti keeps the secret and consumer key of a tool type as the 'password' and 'resourcekey' rows of
+     * lti_types_config, and those of a manually configured activity in lti.password and lti.resourcekey; a tool
+     * proxy (lti_tool_proxies.secret) and the tool and consumer of enrol_lti (enrol_lti_tools.secret,
+     * enrol_lti_lti2_consumer.secret, whose column is NOT NULL) keep their own. Every column is emptied with ''
+     * (core 5.3 install.xml: lti_types_config.value is NOT NULL text, the others accept NULL or ''). The
+     * consumer key of enrol_lti is the tool's public identifier and stays.
+     */
+    const LTI_ROWS = [
+        ['lti_types_config', 'value', 'name', ['password', 'resourcekey']],
+        ['lti', 'password', null, []],
+        ['lti', 'resourcekey', null, []],
+        ['lti_tool_proxies', 'secret', null, []],
+        ['enrol_lti_tools', 'secret', null, []],
+        ['enrol_lti_lti2_consumer', 'secret', null, []],
+    ];
+
+    /**
+     * Rows deleted on every wash for every user, kept users included: [table, column naming the row, names].
+     *
+     * The lockout secret core keeps as a user preference signs the unlock link mailed to a locked-out account,
+     * so a copy that kept production's value would honour production's links. It lives here, not in the users
+     * cleaner, because that one narrows its rules by user and by the keepprofiledata setting, and this is neither.
+     */
+    const NAMED_ROWS = [
+        ['user_preferences', 'name', ['login_lockout_secret']],
     ];
 
     /**
@@ -175,6 +221,8 @@ class clean extends \local_datacleaner\clean {
             }
         }
 
+        self::clear_integrations($tables, $dryrun);
+
         if ($keepmessages) {
             printf("%s\n", get_string('messageskept', 'cleaner_core'));
             return;
@@ -188,6 +236,68 @@ class clean extends \local_datacleaner\clean {
                 printf("   - %s: %d\n", $table, $DB->count_records_select($table, $select));
             } else {
                 $DB->delete_records_select($table, $select);
+            }
+        }
+    }
+
+    /**
+     * Disable the AI providers, SMS gateways and payment gateways and empty their configuration, and empty the
+     * LTI shared secrets and keys, and delete the lockout secret preference of every user; in a dry run print
+     * how many rows each would change (counts only, never a value) and write nothing.
+     *
+     * A table the site does not have is skipped.
+     *
+     * @param array $tables The site's tables, from $DB->get_tables().
+     * @param bool $dryrun Whether to count instead of writing.
+     */
+    private static function clear_integrations(array $tables, bool $dryrun): void {
+        global $DB;
+
+        printf("%s\n", get_string($dryrun ? 'wouldclearintegrations' : 'willclearintegrations', 'cleaner_core'));
+        foreach (self::INTEGRATION_TABLES as $table) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            $select = 'enabled <> 0 OR COALESCE(' . $DB->sql_compare_text('config') . ", '') <> :empty";
+            $params = ['empty' => self::EMPTY_CONFIG];
+            if ($dryrun) {
+                printf("   - %s: %d\n", $table, $DB->count_records_select($table, $select, $params));
+            } else {
+                $DB->execute(
+                    "UPDATE {{$table}} SET enabled = 0, config = :newconfig WHERE {$select}",
+                    $params + ['newconfig' => self::EMPTY_CONFIG]
+                );
+            }
+        }
+
+        foreach (self::LTI_ROWS as [$table, $column, $namecolumn, $names]) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            $select = $DB->sql_isnotempty($table, $column, true, true);
+            $params = [];
+            if ($namecolumn !== null) {
+                [$insql, $params] = $DB->get_in_or_equal($names, SQL_PARAMS_NAMED, 'secretname');
+                $select = "{$namecolumn} {$insql} AND " . $select;
+            }
+            $label = "{$table}.{$column}";
+            if ($dryrun) {
+                printf("   - %s: %d\n", $label, $DB->count_records_select($table, $select, $params));
+            } else {
+                $DB->set_field_select($table, $column, '', $select, $params);
+            }
+        }
+
+        foreach (self::NAMED_ROWS as [$table, $namecolumn, $names]) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            [$select, $params] = $DB->get_in_or_equal($names, SQL_PARAMS_NAMED, 'rowname');
+            $select = "{$namecolumn} {$select}";
+            if ($dryrun) {
+                printf("   - %s.%s: %d\n", $table, $namecolumn, $DB->count_records_select($table, $select, $params));
+            } else {
+                $DB->delete_records_select($table, $select, $params);
             }
         }
     }

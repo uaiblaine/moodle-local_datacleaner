@@ -142,7 +142,7 @@ final class secrets_test extends advanced_testcase {
     }
 
     /**
-     * The admin presets list declares a setting secret; an emptied list falls back to core's default list.
+     * The admin presets list declares a setting secret; the site's list only adds to core's default list.
      */
     public function test_sensible_settings(): void {
         $this->load_admin_tree();
@@ -151,9 +151,12 @@ final class secrets_test extends advanced_testcase {
         $this->assertTrue(secrets::is_secret('unittestsens', 'core'));
         $this->assertTrue(secrets::is_secret('unittestplug', 'unittest_plugin'));
         $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'unittestsens', 'plainvalue'));
-        // Control: a setting core's default list names is not secret while the site's list leaves it out.
-        $this->assertFalse(secrets::is_secret('smtpuser', 'core'));
-        $this->assertSame('someone', secrets::mask_setting('core', 'smtpuser', 'someone'));
+        // A site list that names one fictitious entry still protects what core's default list and the tree name.
+        $this->assertTrue(secrets::is_secret('smtpuser', 'core'));
+        $this->assertSame(secrets::MASK, secrets::mask_setting('core', 'smtpuser', 'someone'));
+        $this->assertTrue(secrets::is_secret('smtppass', 'core'));
+        // Control: a setting neither list names stays visible.
+        $this->assertFalse(secrets::is_secret('fullnamedisplay', 'core'));
 
         set_config('sensiblesettings', '', 'adminpresets');
         $this->assertTrue(secrets::is_secret('smtpuser', 'core'));

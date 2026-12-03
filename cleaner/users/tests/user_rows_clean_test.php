@@ -21,8 +21,9 @@ use PHPUnit\Framework\Attributes\CoversClass;
 /**
  * Tests of the credentials, secrets and profile data the users cleaner removes from the cleaned users.
  *
- * Every test has a site administrator and a user named in keepusernames beside the cleaned users: their rows
- * must survive, so that they can still log in on the copy with their password and MFA factors.
+ * Every test has a site administrator and a user named in keepusernames beside the cleaned users. Credentials
+ * and secrets go for every user, the kept ones included; only the profile data (and, while keepkeptusersmfa is
+ * ticked, the kept users' MFA rows) stays with them.
  *
  * @package    cleaner_users
  * @copyright  2026 Anderson Blaine
@@ -45,6 +46,12 @@ final class user_rows_clean_test extends \advanced_testcase {
         'rest_api_tokens',
         'badge_backpack_oauth2',
     ];
+
+    /** @var string[] The credential tables keepkeptusersmfa spares for the kept users. */
+    private const MFA_TABLES = ['tool_mfa', 'tool_mfa_secrets', 'tool_mfa_auth'];
+
+    /** @var int A user id no account holds: the rows of a user the wash deleted before this cleaner ran. */
+    private const ORPHAN_ID = 987654;
 
     /** @var string[] Preferences of a pending email change; the fixture adds one of each per user. */
     private const EMAIL_CHANGE_PREFERENCES = ['newemail', 'newemailkey', 'newemailattemptsleft'];
@@ -184,24 +191,35 @@ final class user_rows_clean_test extends \advanced_testcase {
     }
 
     /**
-     * Assert that a kept user still has every row of the fixture.
+     * Assert that a kept user still has the profile data of the fixture.
      *
      * @param \stdClass $user The kept user.
      */
-    private function assert_rows_kept(\stdClass $user): void {
+    private function assert_profile_kept(\stdClass $user): void {
         global $DB;
 
-        foreach (self::SECRET_TABLES as $table) {
-            $this->assertSame(1, $this->rows($table, $user), "{$table} of {$user->username}");
-        }
-        $this->assertSame("secret{$user->id}", $DB->get_field('user', 'secret', ['id' => $user->id]));
         $this->assertSame(1, $this->rows('user_info_data', $user));
         $this->assertSame(3, $this->email_change_preferences($user));
         $this->assertNotSame('', (string) $DB->get_field('user', 'imagealt', ['id' => $user->id]));
     }
 
     /**
-     * Every credential, secret and hash of a cleaned user goes; the kept users keep theirs.
+     * Assert that a user has no credential or secret left, whichever table holds it.
+     *
+     * @param \stdClass $user The user.
+     * @param string[] $except Tables to leave out.
+     */
+    private function assert_secrets_gone(\stdClass $user, array $except = []): void {
+        global $DB;
+
+        foreach (array_diff(self::SECRET_TABLES, $except) as $table) {
+            $this->assertSame(0, $this->rows($table, $user), "{$table} of {$user->username}");
+        }
+        $this->assertSame('', $DB->get_field('user', 'secret', ['id' => $user->id]));
+    }
+
+    /**
+     * Every credential, secret and hash goes for every user: the kept users cannot use production's tokens either.
      */
     public function test_secrets_of_cleaned_users_go(): void {
         global $DB;
@@ -216,9 +234,12 @@ final class user_rows_clean_test extends \advanced_testcase {
             $this->assertSame(0, $this->rows($table, $this->cleaned), $table);
         }
         $this->assertSame('', $DB->get_field('user', 'secret', ['id' => $this->cleaned->id]));
-        // Control: the site administrator and the user in keepusernames keep everything.
-        $this->assert_rows_kept($this->admin);
-        $this->assert_rows_kept($this->keptuser);
+        $this->assert_secrets_gone($this->admin);
+        $this->assert_secrets_gone($this->keptuser);
+        // Control: the kept users are not cleaned, so their profile data stays.
+        $this->assert_profile_kept($this->admin);
+        $this->assert_profile_kept($this->keptuser);
+        $this->assertSame('kept.user', $DB->get_field('user', 'username', ['id' => $this->keptuser->id]));
     }
 
     /**
@@ -234,8 +255,8 @@ final class user_rows_clean_test extends \advanced_testcase {
         $this->assertSame(0, $this->email_change_preferences($this->cleaned));
         // Control: a preference that is no email change stays, and the kept users keep everything.
         $this->assertSame('stays', get_user_preferences('cleaner_users_control', null, $this->cleaned->id));
-        $this->assert_rows_kept($this->admin);
-        $this->assert_rows_kept($this->keptuser);
+        $this->assert_profile_kept($this->admin);
+        $this->assert_profile_kept($this->keptuser);
     }
 
     /**
@@ -283,8 +304,10 @@ final class user_rows_clean_test extends \advanced_testcase {
         foreach (array_merge([$this->cleaned], $more) as $user) {
             $this->assertSame(0, $this->rows('external_tokens', $user));
             $this->assertSame(0, $this->rows('tool_mfa', $user));
+            $this->assertSame(0, $this->rows('user_info_data', $user));
         }
-        $this->assert_rows_kept($this->admin);
+        // Control: the kept administrator's profile data stays.
+        $this->assert_profile_kept($this->admin);
     }
 
     /**
@@ -295,21 +318,152 @@ final class user_rows_clean_test extends \advanced_testcase {
 
         $output = $this->run_cleaner(true);
 
-        $this->assertStringContainsString('- external_tokens: 1', $output);
-        $this->assertStringContainsString('- tool_mfa: 1', $output);
-        $this->assertStringContainsString('- user.secret: 1', $output);
+        // Site-wide: the two kept users' rows count with the cleaned user's.
+        $this->assertStringContainsString('- external_tokens: 3', $output);
+        $this->assertStringContainsString('- tool_mfa: 3', $output);
+        $this->assertStringContainsString('- user.secret: 3', $output);
         $this->assertStringContainsString('- user_info_data: 1', $output);
         $this->assertStringContainsString('- user_preferences: 3', $output);
         $this->assertStringNotContainsString("token{$this->cleaned->id}", $output);
         $this->assertStringNotContainsString("secret{$this->cleaned->id}", $output);
-        // Nothing changed, on the cleaned user either.
-        foreach (self::SECRET_TABLES as $table) {
-            $this->assertSame(1, $this->rows($table, $this->cleaned), $table);
+        // Nothing changed, on the cleaned user or the kept ones.
+        foreach ([$this->cleaned, $this->admin, $this->keptuser] as $user) {
+            foreach (self::SECRET_TABLES as $table) {
+                $this->assertSame(1, $this->rows($table, $user), $table);
+            }
         }
+        $this->assertSame("secret{$this->admin->id}", $DB->get_field('user', 'secret', ['id' => $this->admin->id]));
         $this->assertSame("secret{$this->cleaned->id}", $DB->get_field('user', 'secret', ['id' => $this->cleaned->id]));
         $this->assertSame('cleaned.user', $DB->get_field('user', 'username', ['id' => $this->cleaned->id]));
         // Control: the same run without dry run changes the rows.
         $this->run_cleaner();
         $this->assertSame(0, $this->rows('external_tokens', $this->cleaned));
+    }
+
+    /**
+     * Insert one row per credential table, a profile field value and a preference for a user that does not exist.
+     */
+    private function add_orphan_rows(): void {
+        global $DB;
+
+        $this->add_user_rows(self::ORPHAN_ID);
+        $this->assertFalse($DB->record_exists('user', ['id' => self::ORPHAN_ID]));
+    }
+
+    /**
+     * Count the rows of the orphan user across the credential tables and the profile data.
+     *
+     * @param string[] $tables The tables to count.
+     * @return int The count.
+     */
+    private function orphan_rows(array $tables): int {
+        global $DB;
+
+        $count = 0;
+        foreach ($tables as $table) {
+            $count += $DB->count_records($table, ['userid' => self::ORPHAN_ID]);
+        }
+        return $count;
+    }
+
+    /**
+     * The rows of a user the delete_users cleaner left behind (MySQL, MariaDB) go from every table.
+     */
+    public function test_orphan_rows_go(): void {
+        $this->add_orphan_rows();
+        $tables = array_merge(self::SECRET_TABLES, ['user_info_data', 'user_preferences']);
+        // One row in each of the twelve credential tables and in user_info_data, four preferences.
+        $this->assertSame(17, $this->orphan_rows($tables));
+
+        $this->run_cleaner();
+
+        $this->assertSame(0, $this->orphan_rows($tables));
+        // Control: the cleaned user's own profile rows went by the same run, the kept user's did not.
+        $this->assertSame(0, $this->rows('user_info_data', $this->cleaned));
+        $this->assert_profile_kept($this->keptuser);
+    }
+
+    /**
+     * With keepkeptusersmfa ticked the kept users keep their MFA rows; cleaned users and orphans lose theirs, and
+     * every other credential still goes for everybody.
+     */
+    public function test_keepkeptusersmfa_keeps_only_the_kept_users_mfa(): void {
+        $this->add_orphan_rows();
+        set_config('keepkeptusersmfa', 1, 'cleaner_users');
+
+        $this->run_cleaner();
+
+        foreach ([$this->admin, $this->keptuser] as $user) {
+            foreach (self::MFA_TABLES as $table) {
+                $this->assertSame(1, $this->rows($table, $user), "{$table} of {$user->username}");
+            }
+            $this->assert_secrets_gone($user, self::MFA_TABLES);
+        }
+        foreach (self::MFA_TABLES as $table) {
+            $this->assertSame(0, $this->rows($table, $this->cleaned), $table);
+        }
+        $this->assertSame(0, $this->orphan_rows(self::SECRET_TABLES));
+    }
+
+    /**
+     * Without keepkeptusersmfa ticked the MFA rows of the kept users go (the control of the test above).
+     */
+    public function test_mfa_of_kept_users_goes_by_default(): void {
+        $this->run_cleaner();
+
+        foreach ([$this->admin, $this->keptuser] as $user) {
+            foreach (self::MFA_TABLES as $table) {
+                $this->assertSame(0, $this->rows($table, $user), "{$table} of {$user->username}");
+            }
+        }
+    }
+
+    /**
+     * When every user is kept there is nobody to clean, and the credentials still go site-wide.
+     */
+    public function test_empty_cleaned_list_still_clears_site_wide(): void {
+        global $DB;
+
+        set_config('keepusernames', 'kept.user,cleaned.user', 'cleaner_users');
+        $this->add_orphan_rows();
+
+        $output = $this->run_cleaner();
+
+        $this->assertStringContainsString('No users to update.', $output);
+        foreach ([$this->admin, $this->keptuser, $this->cleaned] as $user) {
+            $this->assert_secrets_gone($user);
+            $this->assert_profile_kept($user);
+        }
+        $this->assertSame(0, $this->orphan_rows(self::SECRET_TABLES));
+        // Control: nobody was renamed.
+        $this->assertSame('cleaned.user', $DB->get_field('user', 'username', ['id' => $this->cleaned->id]));
+    }
+
+    /**
+     * A dry run with nobody to clean still counts the site-wide rows and writes nothing.
+     */
+    public function test_empty_cleaned_list_dry_run_writes_nothing(): void {
+        set_config('keepusernames', 'kept.user,cleaned.user', 'cleaner_users');
+
+        $output = $this->run_cleaner(true);
+
+        $this->assertStringContainsString('- external_tokens: 3', $output);
+        $this->assertSame(1, $this->rows('external_tokens', $this->admin));
+    }
+
+    /**
+     * A dry run counts the orphans and leaves the spared MFA rows of the kept users out of the count.
+     */
+    public function test_dry_run_counts_orphans_too(): void {
+        $this->add_orphan_rows();
+        set_config('keepkeptusersmfa', 1, 'cleaner_users');
+
+        $output = $this->run_cleaner(true);
+
+        // Cleaned user and orphan; the two kept users' rows stay.
+        $this->assertStringContainsString('- tool_mfa: 2', $output);
+        $this->assertStringContainsString('- user_info_data: 2', $output);
+        $this->assertSame(1, $this->rows('tool_mfa', $this->admin));
+        $this->assertSame(1, $this->orphan_rows(['tool_mfa']));
     }
 }

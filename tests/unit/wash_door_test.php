@@ -238,6 +238,33 @@ final class wash_door_test extends advanced_testcase {
     }
 
     /**
+     * A clean.log that existed before, with a mode wider than the site's file permissions allow, is brought
+     * down on the next write; a narrower one is left alone (the control).
+     */
+    public function test_existing_log_file_is_corrected(): void {
+        global $CFG;
+        $this->make_safe_copy();
+        $CFG->filepermissions = 0666;
+        $file = "{$CFG->dataroot}/datacleaner/clean.log";
+        make_writable_directory(dirname($file));
+
+        file_put_contents($file, "older line\n");
+        chmod($file, 0644);
+        clean::log("A message.\n");
+        $this->resetDebugging();
+        clearstatcache();
+        $this->assertSame(0660, fileperms($file) & 0777);
+        $this->assertStringContainsString('older line', file_get_contents($file));
+
+        // Control: a log that is narrower than the wanted mode keeps its mode.
+        chmod($file, 0600);
+        clean::log("Another message.\n");
+        $this->resetDebugging();
+        clearstatcache();
+        $this->assertSame(0600, fileperms($file) & 0777);
+    }
+
+    /**
      * A dry run on an unsafe site lists the cleaners without running any, and writes nothing.
      */
     public function test_dry_run_on_unsafe_site_lists_only(): void {

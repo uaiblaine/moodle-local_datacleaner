@@ -22,12 +22,22 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+$string['keepkeptusersmfa'] = 'Keep MFA factors of kept users';
+$string['keepkeptusersmfa_desc'] = 'Whether the wash leaves the multi-factor authentication (MFA) factors of the users it does not clean as production had them.
+
+* Unticked (the default): every MFA factor, pending code and verification record of every user is removed, the kept users\' included.
+* Ticked: the kept users (site administrators while "Keep site admins unmodified" is ticked, and the users in "Non site administrator usernames") keep theirs; the factors of cleaned users and of users that no longer exist are removed all the same.
+* Either way, the web service and REST tokens, private keys, mobile devices, password history, password reset requests, linked OAuth 2 logins and OAuth 2 refresh tokens of every user are removed.
+
+**Example**: tick it on a copy that enforces MFA, so the kept administrators can still sign in; leave it unticked, and turn the MFA tool off for that environment through the environment matrix, on a copy handed to a vendor.
+
+Applies only when the MFA tool is installed.';
 $string['keepprofiledata'] = 'Keep profile data of cleaned users';
 $string['keepprofiledata_desc'] = 'Whether the wash leaves the custom profile field values, the profile picture descriptions and the pending email address changes of the users it cleans as production had them.
 
 * Unticked (the default): those values are removed from every cleaned user.
 * Ticked: they stay; names, addresses and the other scrambled fields are cleaned all the same.
-* Either way, the web service and REST tokens, private keys, mobile devices, MFA factors, password history, password reset requests, linked OAuth 2 logins and OAuth 2 refresh tokens of cleaned users are removed.
+* Either way, the web service and REST tokens, private keys, mobile devices, password history, password reset requests, linked OAuth 2 logins and OAuth 2 refresh tokens of every user are removed, and so are the MFA factors (see "Keep MFA factors of kept users").
 
 **Example**: leave it unticked for a copy handed to developers or a vendor; tick it for an internal copy where testers check a report built on a custom profile field.
 

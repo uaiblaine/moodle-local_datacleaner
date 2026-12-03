@@ -220,4 +220,30 @@ final class replace_urls_test extends advanced_testcase {
         $this->assertStringNotContainsString('<img', $heading);
         $this->assertStringNotContainsString('s3cr3t', $heading);
     }
+
+    /**
+     * The production URL in the heading is neutral to Markdown, which core applies to it.
+     */
+    public function test_settings_heading_is_neutral_to_markdown(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/adminlib.php');
+        require_once($CFG->libdir . '/weblib.php');
+        require_once($CFG->dirroot . '/local/datacleaner/tests/fixtures/fake_envbar.php');
+        $this->setAdminUser();
+        \core\di::set(
+            \local_datacleaner\local\envbar::class,
+            new \local_datacleaner\fake_envbar('https://prod.example.com/[click](javascript:alert(1))')
+        );
+
+        $page = admin_get_root(true, true)->locate('cleaner_replace_urls');
+        $html = '';
+        foreach ($page->settings as $setting) {
+            if ($setting->name === 'envbar_heading') {
+                $html = markdown_to_html((string) $setting->description);
+            }
+        }
+        $this->assertStringContainsString('prod.example.com/', $html);
+        $this->assertStringNotContainsString('<a', $html);
+        $this->assertStringContainsString('click', strip_tags(html_entity_decode($html)));
+    }
 }

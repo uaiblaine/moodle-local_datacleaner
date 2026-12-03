@@ -420,6 +420,61 @@ final class lib_test extends advanced_testcase {
     }
 
     /**
+     * Text of the Environment bar put in a setting description cannot make a link or any other Markdown, and the
+     * page shows the text as typed.
+     */
+    public function test_markdown_safe(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/classes/text.php');
+        require_once($CFG->libdir . '/weblib.php');
+
+        $texts = [
+            '[click](javascript:alert(1))',
+            '<script>alert(1)</script> & "quoted"',
+            "O'Neil [x](javascript:alert(1))",
+            'Tom & Jerry "x" <b>y</b> it\'s',
+            "# heading\n- item\n* bold *x* __y__ \x60code\x60 ![i](http://x/y.png) \\ {#id .c} | a | ~~s~~",
+        ];
+        foreach ($texts as $text) {
+            $html = markdown_to_html(lib::markdown_safe($text));
+            $this->assertStringNotContainsString('<a', $html);
+            $this->assertStringNotContainsString('<img', $html);
+            $this->assertStringNotContainsString('<script', $html);
+            $this->assertStringNotContainsString('<h1', $html);
+            $this->assertStringNotContainsString('<li', $html);
+            $this->assertStringNotContainsString('<em', $html);
+            $this->assertStringNotContainsString('<strong', $html);
+            $this->assertStringNotContainsString('<code', $html);
+            $visible = html_entity_decode(strip_tags($html), ENT_QUOTES);
+            $this->assertSame(trim(preg_replace('/\s*[\r\n]+\s*/', ' ', $text)), trim($visible));
+        }
+        // Control: the same text without the helper is a link.
+        $this->assertStringContainsString('<a', markdown_to_html(s('[click](javascript:alert(1))')));
+    }
+
+    /**
+     * The messages of the safety rule carry the site URL without its user and password.
+     */
+    public function test_unsafe_reasons_redact_the_site_url(): void {
+        global $CFG;
+        $this->resetAfterTest(true);
+        $this->make_safe_copy();
+        $CFG->wwwroot = 'https://copyuser:copypass@copy.example.com';
+        set_config('original_wwwroot', base64_encode('https://copy.example.com'));
+        $messages = implode("\n", lib::get_unsafe_reasons());
+        $this->assertStringContainsString('copy.example.com', $messages);
+        $this->assertStringNotContainsString('copypass', $messages);
+        $this->assertStringNotContainsString('copyuser', $messages);
+
+        // The Environment bar's reason carries the same redaction.
+        \core\di::set(\local_datacleaner\local\envbar::class, new fake_envbar('https://copy.example.com'));
+        $reasons = lib::get_unsafe_reasons();
+        $this->assertArrayHasKey('error:isenvbarproduction', $reasons);
+        $this->assertStringContainsString('copy.example.com', $reasons['error:isenvbarproduction']);
+        $this->assertStringNotContainsString('copypass', $reasons['error:isenvbarproduction']);
+    }
+
+    /**
      * A list typed into a setting splits on any line ending, trimmed, without empty items.
      */
     public function test_split_list(): void {
