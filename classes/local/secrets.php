@@ -88,7 +88,8 @@ class secrets {
      * passed as key=value in a connection string or a URL query (AccountKey=, password=, ?token=, &sig=;
      * not code=, which is a one-time grant), a value core encrypted (sodium:...) and a run of 20 or more key
      * characters with both letters and digits (API keys, salts, hex digests). A URL, a path, a word or a
-     * number does not match.
+     * number does not match. A pattern that cannot finish (a PCRE error) counts as a match, so an error hides a
+     * value instead of showing it.
      *
      * @param mixed $value The value.
      * @return bool
@@ -105,26 +106,28 @@ class secrets {
         if (str_starts_with($value, 'sodium:')) {
             return true;
         }
-        if (preg_match('/-----BEGIN [A-Z0-9# .]+-----/', $value)) {
+        if (self::matches('/-----BEGIN [A-Z0-9# .]+-----/', $value)) {
             return true;
         }
-        if (preg_match('/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/', $value)) {
+        if (self::matches('/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/', $value)) {
             return true;
         }
-        // A password in the address may hold a slash (mysql://user:pa/ss@host), so it runs up to the at sign.
-        if (preg_match('#[a-z][a-z0-9+.-]*://[^@\s/]*:[^@\s]+@#i', $value)) {
+        // A password in the address may hold a slash or a colon (mysql://user:pa/ss@host), so it runs up to the at
+        // sign. The user part stops at the first colon and both runs are possessive, so a long value without an at
+        // sign fails in linear time; the greedy form backtracked over every colon (quadratic).
+        if (self::matches('#[a-z][a-z0-9+.-]*+://[^@\s/:]*+:[^@\s]++@#i', $value)) {
             return true;
         }
         // The credential must hold a digit or a base64 sign, or be 16 characters long, so a label such as
         // "Basic settings" is not one.
         $credential = '(?:bearer|basic)\s+(?=\S*[0-9+/=]|\S{16})[A-Za-z0-9._~+/-]{8,}=*';
-        if (preg_match("#^{$credential}$#i", $value) || preg_match("#authorization\s*:\s*{$credential}#i", $value)) {
+        if (self::matches("#^{$credential}$#i", $value) || self::matches("#authorization\s*:\s*{$credential}#i", $value)) {
             return true;
         }
         // No space around the equals sign: connection strings, .env lines and URLs write none, while code in a
         // custom HTML or JavaScript setting ("var key = value") usually does.
         if (
-            preg_match(
+            self::matches(
                 '/(?:^|[?&;,\s])(?:account_?key|shared_?access_?key|shared_?access_?signature|password|passwd|pwd|pass'
                 . '|secret|client_?secret|api_?key|access_?key|access_?token|auth_?token|token|key|sig|signature)'
                 . '=[^\s&;,#\'"]{4,}/i',
@@ -133,9 +136,22 @@ class secrets {
         ) {
             return true;
         }
-        return preg_match('#^[A-Za-z0-9+/=_.~-]{20,}$#', $value)
-            && preg_match('/[A-Za-z]/', $value)
-            && preg_match('/[0-9]/', $value);
+        return self::matches('#^[A-Za-z0-9+/=_.~-]{20,}$#', $value)
+            && self::matches('/[A-Za-z]/', $value)
+            && self::matches('/[0-9]/', $value);
+    }
+
+    /**
+     * Does the pattern match the value, counting a PCRE error (backtrack or JIT limit) as a match?
+     *
+     * {@see looks_secret()} decides whether a value is shown, so an error must hide it, not read as "no".
+     *
+     * @param string $pattern The pattern.
+     * @param string $value The value.
+     * @return bool
+     */
+    private static function matches(string $pattern, string $value): bool {
+        return preg_match($pattern, $value) !== 0;
     }
 
     /**
