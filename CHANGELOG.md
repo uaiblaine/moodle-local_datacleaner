@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026120700] - 2026-12-07 (fork 2026010128+uai.7)
+
+Merge of upstream `catalyst/MOODLE_500_STABLE` up to `2026010128` (#296, #297).
+
+### Changed
+
+- The cron cleaner's `run_scheduled_task_with_locking()` takes the lock wait in seconds as a second argument
+  (default 10, as before), so the locked-task test no longer waits ten seconds (`cleaner_cron` 2026081802).
+- Upstream's code checker fixes are already in the fork's files; their conflicts keep the fork's comments.
+
 ## [2026120302] - 2026-12-03 (fork 2026010126+uai.6)
 
 **Upgrade:** after a wash, LTI 1.3 partners of the copy (tools of the External tool activity and platforms using
