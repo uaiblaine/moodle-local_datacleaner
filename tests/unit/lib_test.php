@@ -18,6 +18,7 @@ namespace local_datacleaner;
 
 use advanced_testcase;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 
 /**
  * Unit tests for the data cleaner lib class.
@@ -59,6 +60,36 @@ final class lib_test extends advanced_testcase {
         $host = parse_url($CFG->wwwroot, PHP_URL_HOST);
         $variant = str_replace($host, strtoupper($host), $CFG->wwwroot);
         return preg_replace('#^https://#', 'http://', $variant) . '/';
+    }
+
+    /**
+     * The category list comes back sorted by path with the table's own fields only, and with every category's context
+     * loaded, so reading them asks the database nothing more. The list is cached in a static, hence the own process.
+     */
+    #[RunInSeparateProcess]
+    public function test_categories_come_with_their_contexts_loaded(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/datacleaner/lib.php');
+        $this->resetAfterTest(true);
+        $parent = $this->getDataGenerator()->create_category();
+        $this->getDataGenerator()->create_category(['parent' => $parent->id]);
+        $this->getDataGenerator()->create_category();
+        \context_helper::reset_caches();
+
+        $categories = local_datacleaner_get_categories();
+
+        $this->assertCount($DB->count_records('course_categories'), $categories);
+        $paths = array_column($categories, 'path');
+        $sorted = $paths;
+        sort($sorted, SORT_STRING);
+        $this->assertSame($sorted, $paths);
+        $this->assertEqualsCanonicalizing(array_keys($DB->get_columns('course_categories')), array_keys($categories[0]));
+
+        $reads = $DB->perf_get_reads();
+        foreach ($categories as $category) {
+            $this->assertInstanceOf(\context_coursecat::class, \context_coursecat::instance($category['id']));
+        }
+        $this->assertSame($reads, $DB->perf_get_reads());
     }
 
     /**
