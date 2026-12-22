@@ -1,5 +1,19 @@
 # Changelog
 
+## [2026122100] - 2026-12-21 (fork 2026010130+uai.8)
+
+Merge of upstream `catalyst/MOODLE_500_STABLE` up to `2026010130`.
+
+### Fixed
+
+- The category list loads every category's context in the same query, so the settings pages no longer query once per
+  category on a site with many of them.
+
+### Not taken
+
+- Upstream's `$plugin->package` line, which core does not read, and its Marketplace publishing in `ci.yml`: the fork's
+  own `version.php` files and workflows stay, so the cleaners keep their versions.
+
 ## [2026120700] - 2026-12-07 (fork 2026010128+uai.7)
 
 Merge of upstream `catalyst/MOODLE_500_STABLE` up to `2026010128` (#296, #297).
