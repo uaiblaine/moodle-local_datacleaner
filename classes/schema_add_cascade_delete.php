@@ -361,11 +361,11 @@ class schema_add_cascade_delete extends clean {
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
-     * A NULL field counts as an orphan here, on every database. The same check runs on every database;
-     * a statement the database refuses throws to the caller.
+     * A row whose field is NULL or 0 (a team submission's userid) names no parent: it counts as a mismatch and is never
+     * deleted. The same check runs on every database; a statement the database refuses throws to the caller.
      *
-     * A content reference is known, not guessed: it is accepted whatever the data says, its orphans are deleted
-     * whatever their share, and a row whose field is NULL or 0 names no parent and stays.
+     * A content reference is known, not guessed: it is accepted whatever the data says, and its orphans are deleted
+     * whatever their share.
      *
      * @param string $parent The parent (one) table in the relationship.
      * @param string $tablename The child (many) table in the relationship.
@@ -386,7 +386,7 @@ class schema_add_cascade_delete extends clean {
 
         if ($content) {
             self::debug("Deleting the rows of {$tablename} whose {$fieldname} names no {$parent} row.\n");
-            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, true, $dbfamily));
+            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
             return true;
         }
 
@@ -406,7 +406,7 @@ class schema_add_cascade_delete extends clean {
                 $total = $DB->count_records($tablename);
                 if ($total > 100 && ($conflicts / $total) < ($mismatchlimit / 100)) {
                     self::debug("Deleting {$conflicts} of {$total} records from {$tablename} that don't match {$parent} ... ");
-                    $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+                    $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
                 } else {
                     if ($conflicts < $total) {
                         $percentage = round($conflicts * 100 / $total, 2);
@@ -424,13 +424,14 @@ class schema_add_cascade_delete extends clean {
                 }
             }
         } else {
-            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
         }
         return true;
     }
 
     /**
-     * The statement that deletes the child rows whose field names no parent row.
+     * The statement that deletes the child rows whose field names no parent row; a NULL or 0 field names no parent, so
+     * its row is no orphan and stays.
      *
      * MySQL and MariaDB get their multi-table DELETE with a LEFT JOIN; every other database, PostgreSQL
      * included, the NOT EXISTS form, which PostgreSQL plans as an anti-join.
@@ -438,8 +439,6 @@ class schema_add_cascade_delete extends clean {
      * @param string $parent The parent table.
      * @param string $child The child table.
      * @param string $field The child field that holds the parent id.
-     * @param bool $keepnull Whether a NULL or 0 field is kept, since it names no parent ({@see sweep()}); without it
-     *                       both are orphans, as in {@see qualify_reference()}.
      * @param string|null $dbfamily The database family; the site's when null.
      * @return string
      */
@@ -447,18 +446,17 @@ class schema_add_cascade_delete extends clean {
         string $parent,
         string $child,
         string $field,
-        bool $keepnull,
         ?string $dbfamily = null
     ): string {
         global $DB;
 
         if (($dbfamily ?? $DB->get_dbfamily()) === 'mysql') {
-            $keep = $keepnull ? " AND c.{$field} <> 0" : '';
-            return "DELETE c FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field} WHERE p.id IS NULL{$keep}";
+            return "DELETE c FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field}
+                     WHERE p.id IS NULL AND c.{$field} <> 0";
         }
-        $keep = $keepnull ? " AND {{$child}}.{$field} <> 0" : '';
         return "DELETE FROM {{$child}} WHERE NOT EXISTS (
-                    SELECT 1 FROM {{$parent}} WHERE {{$child}}.{$field} = {{$parent}}.id){$keep}";
+                    SELECT 1 FROM {{$parent}} WHERE {{$child}}.{$field} = {{$parent}}.id)
+                  AND {{$child}}.{$field} <> 0";
     }
 
     /**
@@ -502,13 +500,12 @@ class schema_add_cascade_delete extends clean {
             }
             // PostgreSQL would refuse the key over a row whose field is 0; NOT VALID leaves the rows there unchecked and
             // still cascades.
-            $unchecked = $content ? ' NOT VALID' : '';
             self::debug("Adding cascade delete to {$tablename}, field {$fieldname} for deletions from table {$parent} ... ");
             $DB->execute("ALTER TABLE {{$tablename}}
                        ADD CONSTRAINT c_{$indexname}
                           FOREIGN KEY ({$fieldname})
                            REFERENCES {{$parent}}(id)
-                    ON DELETE CASCADE{$unchecked}");
+                    ON DELETE CASCADE NOT VALID");
             self::add_constraint_removal_query("ALTER TABLE {{$tablename}} DROP CONSTRAINT c_{$indexname}");
             self::debug("success.\n");
             return true;
@@ -608,7 +605,7 @@ class schema_add_cascade_delete extends clean {
                     if ($dryrun) {
                         mtrace("Would delete {$count} rows of {$child} whose {$field} names no {$parent} row.");
                     } else {
-                        $DB->execute(self::orphan_delete_sql($parent, $child, $field, true, $dbfamily));
+                        $DB->execute(self::orphan_delete_sql($parent, $child, $field, $dbfamily));
                         mtrace("Deleted {$count} rows of {$child} whose {$field} names no {$parent} row.");
                     }
                     $found += $count;

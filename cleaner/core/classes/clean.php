@@ -252,6 +252,7 @@ class clean extends \local_datacleaner\clean {
                 }
                 // The stores loaded from the deleted file are dropped: from here on this process uses core's defaults.
                 \core_cache\factory::reset();
+                self::drop_held_loaders();
             }
             printf("%s\n", get_string('willpurgestores', 'cleaner_core', self::cache_stores()));
 
@@ -270,6 +271,20 @@ class clean extends \local_datacleaner\clean {
         }
 
         printf("\n");
+    }
+
+    /**
+     * Make the two objects that hold a cache loader for the whole process take new ones.
+     *
+     * \core_cache\factory::reset() leaves a loader somebody holds as it is, so the string manager and the database object
+     * would go on purging and writing the stores of the deleted file. $DB offers no way to let go of its loader without
+     * purging through it first ({@see \moodle_database::reset_caches()}), hence the reflection.
+     */
+    private static function drop_held_loaders(): void {
+        global $DB;
+
+        get_string_manager(true);
+        (new \ReflectionProperty(\moodle_database::class, 'metacache'))->setValue($DB, null);
     }
 
     /**

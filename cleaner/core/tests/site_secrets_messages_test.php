@@ -575,4 +575,65 @@ final class site_secrets_messages_test extends \advanced_testcase {
     public static function muc_provider(): array {
         return ['file deleted' => [true], 'file kept' => [false]];
     }
+
+    /**
+     * The string manager and the database object hold cache loaders of their own from before the file is deleted: the
+     * purges and the writes of the wash go through new ones. With the file kept theirs are purged (the control).
+     *
+     * @param bool $delete Whether the cleaner deletes the file.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('muc_provider')]
+    public function test_loaders_held_from_the_deleted_muc_configuration_are_dropped(bool $delete): void {
+        global $CFG, $DB;
+        set_config('deletemucfile', (int) $delete, 'cleaner_core');
+
+        $path = make_request_directory();
+        $config = \core_cache\factory::instance()->create_config_instance();
+        $config->phpunit_add_file_store('production');
+        $config->phpunit_edit_store_config('production', ['path' => $path]);
+        foreach (['core/string', 'core/langmenu', 'core/databasemeta'] as $definition) {
+            $config->phpunit_add_definition_mapping($definition, 'production', 1);
+        }
+        // The loaders are taken from the mapping, as in a process that started on production's file.
+        \core_cache\factory::instance()->reset_cache_instances();
+        $CFG->langstringcache = 1;
+        set_config('langrev', time());
+        $DB->reset_caches();
+        $manager = get_string_manager(true);
+        $getmetacache = new \ReflectionMethod(\moodle_database::class, 'get_metacache');
+        try {
+            (new \ReflectionProperty($manager, 'cache'))->getValue($manager)->set('datacleaner', 'marker of string');
+            (new \ReflectionProperty($manager, 'menucache'))->getValue($manager)->set('datacleaner', 'marker of langmenu');
+            $getmetacache->invoke($DB)->set('datacleaner', 'marker of databasemeta');
+            $markers = function () use ($path): array {
+                $found = [];
+                $files = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($files as $file) {
+                    if (preg_match('/marker of (\w+)/', file_get_contents($file->getPathname()), $matches)) {
+                        $found[] = $matches[1];
+                    }
+                }
+                sort($found);
+                return $found;
+            };
+            $this->assertSame(['databasemeta', 'langmenu', 'string'], $markers());
+
+            $this->run_cleaner();
+
+            $this->assertSame($delete ? ['databasemeta', 'langmenu', 'string'] : [], $markers());
+            // What the rest of the wash caches goes to the default stores too.
+            get_string_manager()->get_list_of_translations();
+            (new \ReflectionProperty(get_string_manager(), 'cache'))->getValue(get_string_manager())
+                ->set('datacleaner', 'marker of afterwards');
+            $getmetacache->invoke($DB)->set('datacleaner', 'marker of afterwards');
+            $this->assertSame(!$delete, in_array('afterwards', $markers(), true));
+        } finally {
+            // Neither object may keep a loader of the test's store.
+            \core_cache\factory::reset();
+            get_string_manager(true);
+            $DB->reset_caches();
+        }
+    }
 }

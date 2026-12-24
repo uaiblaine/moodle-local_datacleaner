@@ -880,6 +880,88 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
+     * Core stores a team submission with userid 0: it names no user, so the check of the guessed user reference leaves it,
+     * and with it the group's text, though the share of such rows is under the threshold. The submission of a user who
+     * no longer exists goes with its text (the control).
+     */
+    public function test_team_submissions_and_their_text_are_kept(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $now = time();
+        $submit = function (int $userid, int $groupid, int $attempt) use ($DB, $now): array {
+            $submission = (int) $DB->insert_record('assign_submission', (object) [
+                'assignment' => 1, 'userid' => $userid, 'groupid' => $groupid, 'attemptnumber' => $attempt,
+                'timecreated' => $now, 'timemodified' => $now, 'status' => 'submitted',
+            ]);
+            return [$submission, (int) $DB->insert_record('assignsubmission_onlinetext', (object) [
+                'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
+            ])];
+        };
+        for ($i = 0; $i < 150; $i++) {
+            $submit((int) $user->id, 0, $i);
+        }
+        $teams = [$submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0)];
+        [$orphan, $orphantext] = $submit(999999999, 0, 0);
+
+        $this->discover_core(['user', 'assign_submission', 'assignsubmission_onlinetext'], 'user');
+        $this->sweep(self::PORTABLE);
+
+        // The reference was accepted, so the rows were under the threshold.
+        $this->assertContains(['user', 'assign_submission', 'userid'], $this->references());
+        $this->assertFalse($DB->record_exists('assign_submission', ['id' => $orphan]));
+        $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $orphantext]));
+        foreach ($teams as [$submission, $text]) {
+            $this->assertTrue($DB->record_exists('assign_submission', ['id' => $submission]));
+            $this->assertTrue($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+    }
+
+    /**
+     * The check of a guessed reference deletes the rows that name a parent that is gone and keeps those whose field is
+     * NULL or 0, under the threshold and with a threshold of 0; the reference still takes the rows of a deleted parent,
+     * through the foreign key on PostgreSQL and the sweep elsewhere.
+     *
+     * @param int $threshold The mismatch_threshold setting.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('threshold_provider')]
+    public function test_guessed_reference_keeps_empty_fields(int $threshold): void {
+        global $DB;
+        set_config('mismatch_threshold', $threshold, 'local_datacleaner');
+        $pa1 = $this->row('dctest_pa');
+        $pa2 = $this->row('dctest_pa');
+        $rows = array_fill(0, 150, (object) ['name' => 'k', 'dctest_paid' => $pa2]);
+        $DB->insert_records('dctest_kid', $rows);
+        $kid = $this->row('dctest_kid', ['dctest_paid' => $pa1]);
+        $null = $this->row('dctest_kid');
+        $zero = $this->row('dctest_kid', ['dctest_paid' => 0]);
+        $orphan = $this->row('dctest_kid', ['dctest_paid' => 999999]);
+
+        $this->discover(['dctest_pa', 'dctest_kid'], 'dctest_pa', null);
+
+        $postgres = $DB->get_dbfamily() === 'postgres';
+        $this->assertSame($postgres ? 1 : 0, $this->foreign_keys('dctest_kid'));
+        $this->assertCount($postgres ? 0 : 1, $this->references());
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $orphan]));
+
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->sweep(null);
+
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $null]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $zero]));
+        $this->assertSame(150, $DB->count_records('dctest_kid', ['dctest_paid' => $pa2]));
+    }
+
+    /**
+     * The two branches of the check that delete the orphans.
+     *
+     * @return array
+     */
+    public static function threshold_provider(): array {
+        return ['under the threshold' => [5], 'no threshold' => [0]];
+    }
+
+    /**
      * The orphans of a content reference go whatever their share of the table, a row whose field is NULL or 0 stays, and
      * on PostgreSQL the foreign key is added over it and cascades.
      */

@@ -317,11 +317,11 @@ users wrote that sits behind another field name is followed from a list: assignm
 submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki pages, grades, SCORM and
 H5P results. The summary of each quiz answer (`question_attempts.responsesummary`) stays, without its attempt. Each guess is checked against the data first: a
 field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
-"Mismatch threshold" setting). On PostgreSQL the accepted references become `ON DELETE CASCADE` foreign keys for
-the length of the wash, dropped again when it ends. On MySQL, MariaDB and any other database the schema is not
-changed: after each of these two cleaners, the wash deletes the rows the references leave without their user,
+"Mismatch threshold" setting), and the rows of an accepted one that name a row already gone are deleted. On PostgreSQL
+the accepted references become `ON DELETE CASCADE` foreign keys for the length of the wash, dropped again when it ends.
+On MySQL, MariaDB and any other database the schema is not changed: after each of these two cleaners, the wash deletes the rows the references leave without their user,
 course or parent row, and prints the count per table. On every database a row whose reference field is empty
-(NULL or 0) stays, and so do the rows of a field that was not taken for a reference.
+(NULL or 0, as the user of a team submission) stays, and so do the rows of a field that was not taken for a reference.
 
 #### Remove courses:
 

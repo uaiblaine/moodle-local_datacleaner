@@ -33,6 +33,8 @@ no longer reach the servers of a file it deletes.
 - Removing users or courses also removes the text behind a field not named after its table: online text, assignment
   feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki
   pages, grades, SCORM and H5P results.
+- A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
+  others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
 - The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration
   cache, and the site identifier from the bootstrap files. A real wash ends with a purge of every cache, which covers the
   custom SQL cleaners.
@@ -43,7 +45,8 @@ no longer reach the servers of a file it deletes.
 - On PostgreSQL a wash that was killed no longer stops the next one at the core cleaner, which truncated a table one of
   the leftover foreign keys references.
 - The core cleaner deletes the cache configuration before it purges anything, so the purge no longer goes through the
-  cache servers of production the file names, and prints the stores it purges.
+  cache servers of production the file names, and prints the stores it purges. The language string and database metadata
+  caches, which Moodle holds open for the whole run, are opened again on the default stores.
 
 ## [2026122100] - 2026-12-21 (fork 2026010130+uai.8)
 
