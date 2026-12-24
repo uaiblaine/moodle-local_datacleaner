@@ -101,8 +101,9 @@ class schema_add_cascade_delete extends clean {
      *
      * The fields under user do name a user, but only whose act made the row (who added, created or marked), and the row
      * belongs to a course, to the site or to somebody else: it stays when that person goes. The users cleaner deletes the
-     * calendar events, the calendar feeds and the question attempts that are a removed user's own. It empties the forum posts,
-     * which carry the replies of others, and gives them and the pages of shared wikis to the guest account.
+     * calendar events, the calendar feeds, the RSS feeds and the question attempts that are a removed user's own, with the
+     * files of what goes. It empties the forum posts, which carry the replies of others, and gives them and the pages of
+     * shared wikis to the guest account.
      */
     protected const NOT_FOREIGN_KEYS = [
         'user' => [
@@ -120,6 +121,8 @@ class schema_add_cascade_delete extends clean {
             'rating' => ['userid' => 1],
             'wiki_pages' => ['userid' => 1],
             'wiki_versions' => ['userid' => 1],
+            'files' => ['userid' => 1],
+            'block_rss_client' => ['userid' => 1],
         ],
         'grade_grades' => [
             'competency_usercomp' => ['grade' => 1],
@@ -168,7 +171,9 @@ class schema_add_cascade_delete extends clean {
      *
      * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
      * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
-     * courses that are kept. {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
+     * courses that are kept. The author and the reviewer of a workshop are not here either: a submission carries the reviews
+     * others wrote and a review belongs to whoever received it, so the users cleaner empties the first and keeps the second.
+     * {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
      */
     protected const CONTENT_REFERENCES = [
         'user' => [
@@ -179,8 +184,6 @@ class schema_add_cascade_delete extends clean {
             'wiki_subwikis' => ['userid'],
             'feedback_completed' => ['userid'],
             'feedback_completedtmp' => ['userid'],
-            'workshop_submissions' => ['authorid'],
-            'workshop_assessments' => ['reviewerid'],
             'badge_manual_award' => ['recipientid'],
             'notifications' => ['useridto'],
         ],

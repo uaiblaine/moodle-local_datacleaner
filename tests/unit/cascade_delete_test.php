@@ -830,9 +830,9 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * What a deleted user wrote goes with the row it hangs off: the essay, the workshop submission and its assessment, the
-     * database entry's text and the feedback answer. The kept user's stay, and so does a row whose
-     * reference is 0, on a small table where the check against the data would have refused the reference.
+     * What a deleted user wrote goes with the row it hangs off: the essay, the database entry's text and the feedback answer.
+     * The kept user's stay, and so does a row whose reference is 0, on a small table where the check against the data would have
+     * refused the reference.
      */
     public function test_deleted_user_loses_the_text_they_wrote(): void {
         global $DB;
@@ -846,13 +846,6 @@ final class cascade_delete_test extends advanced_testcase {
             ]);
             $rows[$whose]['assignsubmission_onlinetext'] = $DB->insert_record('assignsubmission_onlinetext', (object) [
                 'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
-            ]);
-            $rows[$whose]['workshop_submissions'] = $DB->insert_record('workshop_submissions', (object) [
-                'workshopid' => 1, 'authorid' => $user->id, 'timecreated' => $now, 'timemodified' => $now, 'title' => 'x',
-                'content' => 'x',
-            ]);
-            $rows[$whose]['workshop_assessments'] = $DB->insert_record('workshop_assessments', (object) [
-                'submissionid' => $rows[$whose]['workshop_submissions'], 'reviewerid' => $kept->id, 'weight' => 1,
             ]);
             $record = $DB->insert_record('data_records', (object) [
                 'userid' => $user->id, 'dataid' => 1, 'timecreated' => $now, 'timemodified' => $now,
@@ -868,8 +861,8 @@ final class cascade_delete_test extends advanced_testcase {
         $unnamed = $DB->insert_record('data_content', (object) ['fieldid' => 1, 'recordid' => 0, 'content' => 'x']);
 
         $this->discover_core([
-            'user', 'assign_submission', 'assignsubmission_onlinetext', 'workshop_submissions', 'workshop_assessments',
-            'data_records', 'data_content', 'feedback_completed', 'feedback_value',
+            'user', 'assign_submission', 'assignsubmission_onlinetext', 'data_records', 'data_content', 'feedback_completed',
+            'feedback_value',
         ], 'user');
         $DB->delete_records('user', ['id' => $deleted->id]);
         $this->sweep(self::PORTABLE);
@@ -1418,6 +1411,201 @@ final class cascade_delete_test extends advanced_testcase {
         $this->assertStringContainsString(fullname($kept), $html);
         $this->assertStringContainsString(fullname(guest_user()), $html);
         $this->assertEquals(guest_user()->id, $page->userid);
+    }
+
+    /**
+     * A file in a file area, by its item.
+     *
+     * @param \context $context The context.
+     * @param string $component The component.
+     * @param string $area The file area.
+     * @param int $itemid The item.
+     * @param int $userid Who uploaded it.
+     * @return int The new id.
+     */
+    private function upload(\context $context, string $component, string $area, int $itemid, int $userid): int {
+        return (int) get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => $component, 'filearea' => $area, 'itemid' => $itemid,
+            'filepath' => '/', 'filename' => 'a.txt', 'userid' => $userid,
+        ], 'x')->get_id();
+    }
+
+    /**
+     * In a workshop the review a removed user gave stays with whoever received it, the work a removed user submitted stays
+     * empty with the reviews kept users gave to it, and a removed teacher's example stays with its text and what the students
+     * practised on it. What others wrote about the removed user goes. Core reads each of them from an author and a reviewer
+     * who exist.
+     */
+    public function test_wash_keeps_the_workshop_work_of_others(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/workshop/locallib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $this->setAdminUser();
+        $course = $generator->create_course();
+        $removed = (int) $generator->create_and_enrol($course, 'editingteacher')->id;
+        $student = (int) $generator->create_and_enrol($course, 'student', ['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $module = $generator->create_module('workshop', ['course' => $course->id]);
+        $context = \context_module::instance($module->cmid);
+        $workshops = $generator->get_plugin_generator('mod_workshop');
+
+        $submit = function (int $author, int $example) use ($context, $module, $workshops): array {
+            $id = (int) $workshops->create_submission($module->id, $author, [
+                'title' => 'Title', 'content' => 'Text', 'feedbackauthor' => 'Comment', 'example' => $example,
+            ]);
+            return [$id, $this->upload($context, 'mod_workshop', 'submission_attachment', $id, $author)];
+        };
+        $review = function (int $submission, int $reviewer, int $weight) use ($context, $DB, $workshops): array {
+            $id = (int) $workshops->create_assessment($submission, $reviewer, [
+                'grade' => 80, 'gradinggrade' => 90, 'weight' => $weight, 'feedbackauthor' => 'To the author',
+                'feedbackreviewer' => 'To the reviewer',
+            ]);
+            $grade = (int) $DB->insert_record('workshop_grades', (object) [
+                'assessmentid' => $id, 'strategy' => 'accumulative', 'dimensionid' => 1, 'grade' => 8, 'peercomment' => 'Aspect',
+            ]);
+            return [$id, $grade, $this->upload($context, 'mod_workshop', 'overallfeedback_attachment', $id, $reviewer)];
+        };
+        [$theirs, $theirfile] = $submit($removed, 0);
+        [$own, $ownfile] = $submit($student, 0);
+        [$example, $examplefile] = $submit($removed, 1);
+        $given = $review($own, $removed, 1);
+        $unweighted = $review($own, $removed, 0);
+        $received = $review($theirs, $student, 1);
+        $reference = $review($example, $removed, 1);
+        $practice = $review($example, $student, 0);
+        $theirpractice = $review($example, $removed, 0);
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $guest = guest_user()->id;
+        $deleted = get_string('privacy:request:delete:content', 'mod_workshop');
+        $work = fn(int $id): array => array_values((array) $DB->get_record(
+            'workshop_submissions',
+            ['id' => $id],
+            'authorid, title, content, feedbackauthor'
+        ));
+        $title = get_string('privacy:request:delete:title', 'mod_workshop');
+        $this->assertSame([$guest, $title, $deleted, null], $work($theirs));
+        $this->assertSame([(string) $student, 'Title', 'Text', 'Comment'], $work($own));
+        $this->assertSame([$guest, 'Title', 'Text', 'Comment'], $work($example));
+        $file = fn(int $id): bool => $DB->record_exists('files', ['id' => $id]);
+        $this->assertSame([false, true, true], array_map($file, [$theirfile, $ownfile, $examplefile]));
+
+        $state = function (array $review) use ($DB, $file): array {
+            [$id, $grade, $upload] = $review;
+            $row = $DB->get_record('workshop_assessments', ['id' => $id], '*', MUST_EXIST);
+            return [
+                $row->reviewerid, (int) $row->grade, $row->feedbackauthor, $row->feedbackreviewer,
+                $DB->get_field('workshop_grades', 'peercomment', ['id' => $grade], MUST_EXIST), $file($upload),
+            ];
+        };
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($given));
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($unweighted));
+        $this->assertSame([(string) $student, 80, null, 'To the reviewer', null, false], $state($received));
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($reference));
+        $this->assertSame([(string) $student, 80, 'To the author', 'To the reviewer', 'Aspect', true], $state($practice));
+        // The removed user's own practice was for nobody else.
+        $this->assertFalse($DB->record_exists('workshop_assessments', ['id' => $theirpractice[0]]));
+        $this->assertFalse($DB->record_exists('workshop_grades', ['id' => $theirpractice[1]]));
+        $this->assertFalse($file($theirpractice[2]));
+
+        // The door: core's own readings of the workshop.
+        $workshop = new \workshop(
+            $DB->get_record('workshop', ['id' => $module->id]),
+            get_coursemodule_from_instance('workshop', $module->id),
+            $course
+        );
+        $this->assertEqualsCanonicalizing([$given[0], $unweighted[0]], array_keys($workshop->get_assessments_of_submission($own)));
+        $this->assertSame([$received[0]], array_keys($workshop->get_assessments_by_reviewer($student)));
+        $this->assertEqualsCanonicalizing([$theirs, $own], array_keys($workshop->get_submissions()));
+    }
+
+    /**
+     * The files a removed teacher uploaded to a course that is kept stay, though the check against the data finds nothing
+     * against the field. The files of the removed user go with what they belong to: the account, an assignment submission, an
+     * individual wiki and an attempt at a question; a team's and a kept user's stay, whoever uploaded them.
+     */
+    public function test_wash_keeps_the_files_a_removed_user_uploaded_for_others(): void {
+        global $DB;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = (int) $generator->create_user()->id;
+        $student = (int) $generator->create_user(['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $context = \context_course::instance($course->id);
+        $module = fn(string $name): int => (int) $generator->create_module($name, ['course' => $course->id])->id;
+        [$first, $second, $wiki] = [$module('assign'), $module('assign'), $module('wiki')];
+
+        $submit = fn(int $assignment, int $userid, int $group): int => (int) $DB->insert_record('assign_submission', (object) [
+            'assignment' => $assignment, 'userid' => $userid, 'groupid' => $group, 'status' => 'submitted',
+        ]);
+        $subwiki = fn(int $userid): int => (int) $DB->insert_record('wiki_subwikis', (object) [
+            'wikiid' => $wiki, 'groupid' => 0, 'userid' => $userid,
+        ]);
+        $step = function (int $userid) use ($DB): int {
+            $usage = (int) $DB->insert_record('question_usages', (object) [
+                'contextid' => SYSCONTEXTID, 'component' => 'mod_other', 'preferredbehaviour' => 'deferredfeedback',
+            ]);
+            return $this->question_attempt($usage, 1, [$userid])['question_attempt_steps'][0];
+        };
+        $areas = [
+            ['assignsubmission_file', 'submission_files', fn(int $userid) => $submit($first, $userid, 0)],
+            ['assignsubmission_onlinetext', 'submissions_onlinetext', fn(int $userid) => $submit($second, $userid, 0)],
+            ['mod_wiki', 'attachments', $subwiki],
+            ['question', 'response_attachments', $step],
+        ];
+        $kept = [
+            'course material' => $this->upload($context, 'mod_folder', 'content', 0, $removed),
+            'submission of a team' =>
+                $this->upload($context, 'assignsubmission_file', 'submission_files', $submit($first, 0, 1), $removed),
+            'shared wiki' => $this->upload($context, 'mod_wiki', 'attachments', $subwiki(0), $removed),
+        ];
+        $gone = ['private file' => $this->upload(\context_user::instance($removed), 'user', 'private', 0, $removed)];
+        foreach ($areas as [$component, $area, $item]) {
+            $kept[$component] = $this->upload($context, $component, $area, $item($student), $removed);
+            $gone[$component] = $this->upload($context, $component, $area, $item($removed), $removed);
+        }
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('files', ['id' => $id]), "{$what}, kept");
+        }
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('files', ['id' => $id]), "{$what}, gone");
+        }
+    }
+
+    /**
+     * An RSS feed a removed user shared stays for the blocks of others that show it; the user's own go.
+     */
+    public function test_wash_keeps_the_rss_feeds_a_removed_user_shared(): void {
+        global $DB;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = (int) $generator->create_user(['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $feed = fn(int $userid, int $shared): int => (int) $DB->insert_record('block_rss_client', (object) [
+            'userid' => $userid, 'title' => 'News', 'preferredtitle' => '', 'description' => '', 'shared' => $shared,
+            'url' => 'https://news.example.com/feed.xml',
+        ]);
+        $shared = $feed($removed, 1);
+        $private = $feed($removed, 0);
+        $own = $feed($user, 0);
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('block_rss_client', ['id' => $private]));
+        $this->assertEquals([$shared, $own], $DB->get_fieldset_select('block_rss_client', 'id', '1 = 1 ORDER BY id'));
     }
 
     /**

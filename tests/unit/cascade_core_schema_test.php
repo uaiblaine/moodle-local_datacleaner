@@ -66,8 +66,6 @@ final class cascade_core_schema_test extends advanced_testcase {
         // The core and cron cleaners empty them.
         'oauth2_server_client_access_tokens.userid',
         'task_adhoc.userid',
-        // The files of the courses that are kept: followed for sure, they would go with whoever uploaded them.
-        'files.userid',
         // No text of the user.
         'events_queue.userid',
         'my_pages.userid',
@@ -111,7 +109,7 @@ final class cascade_core_schema_test extends advanced_testcase {
         'assign_allocated_marker.student', 'assign_grades.userid', 'assign_user_flags.userid', 'assign_user_mapping.userid',
         'assignfeedback_editpdf_quick.userid', 'auth_lti_linked_login.userid', 'auth_oauth2_linked_login.userid',
         'backup_controllers.userid', 'badge_backpack_oauth2.userid', 'badge_criteria_met.userid', 'badge_issued.userid',
-        'block_recent_activity.userid', 'block_recentlyaccesseditems.userid', 'block_rss_client.userid', 'blog_external.userid',
+        'block_recent_activity.userid', 'block_recentlyaccesseditems.userid', 'blog_external.userid',
         'choice_answers.userid', 'cohort_members.userid', 'comments.userid', 'communication_user.userid',
         'competency_plan.userid', 'competency_usercomp.userid', 'competency_usercompcourse.userid',
         'competency_usercompplan.userid', 'competency_userevidence.userid', 'course_completion_crit_compl.userid',
@@ -267,10 +265,12 @@ final class cascade_core_schema_test extends advanced_testcase {
         $this->assertSame([], array_intersect(self::ZERO_GUESSES, self::NAMED_GUESSES));
 
         // A field that names whose act made a row of others is neither a guess nor a known reference; the cleaner of the
-        // users deletes the calendar rows and the question attempts that are a user's own, and empties the forum posts.
+        // users deletes the calendar rows, the feeds, the files and the question attempts that are a user's own, and empties
+        // the forum posts.
         $acts = [
             'event', 'event_subscriptions', 'question_attempt_steps', 'scale', 'scale_history', 'tag', 'adminpresets',
             'adminpresets_app', 'tool_monitor_rules', 'forum_discussions', 'forum_posts', 'rating', 'wiki_pages', 'wiki_versions',
+            'files', 'block_rss_client',
         ];
         foreach ($acts as $table) {
             $this->assertNotNull(self::$schema->getTable($table)?->getField('userid'), $table);
@@ -308,8 +308,6 @@ final class cascade_core_schema_test extends advanced_testcase {
             'user notifications.useridto',
             'user quiz_overrides.userid',
             'user wiki_subwikis.userid',
-            'user workshop_assessments.reviewerid',
-            'user workshop_submissions.authorid',
             'wiki_pages wiki_versions.pageid',
             'workshop_assessments workshop_grades.assessmentid',
             'workshop_submissions workshop_assessments.submissionid',
@@ -317,6 +315,7 @@ final class cascade_core_schema_test extends advanced_testcase {
         $this->assertSame([], array_diff($expected, $content));
 
         $others = [
+            'user workshop_submissions.authorid', 'user workshop_assessments.reviewerid',
             'user workshop_submissions.gradeoverby', 'user question.createdby', 'user badge_manual_award.issuerid',
             'grade_categories grade_items.categoryid', 'groupings course_modules.groupingid', 'scale rating.scaleid',
         ];

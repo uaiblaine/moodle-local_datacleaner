@@ -17,6 +17,7 @@
 namespace cleaner_delete_users;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Unit tests for the cleaner that removes users.
@@ -47,8 +48,8 @@ final class clean_test extends \advanced_testcase {
     }
 
     /**
-     * A personal calendar event, a personal feed and an attempt at a question left by an earlier wash go though no user is
-     * left to remove; a dry run keeps them.
+     * A personal calendar event, a personal feed, an attempt at a question, the practice on an example of a workshop and an
+     * RSS feed left by an earlier wash go though no user is left to remove; a dry run keeps them.
      */
     public function test_rows_of_users_removed_earlier_go(): void {
         global $DB;
@@ -74,8 +75,21 @@ final class clean_test extends \advanced_testcase {
                 'userid' => $userid,
             ]);
         };
+        $example = $DB->insert_record('workshop_submissions', (object) [
+            'workshopid' => 1, 'authorid' => $user->id, 'example' => 1, 'title' => 'x', 'timecreated' => 1, 'timemodified' => 1,
+        ]);
+        $practise = fn(int $userid) => (int) $DB->insert_record('workshop_assessments', (object) [
+            'submissionid' => $example, 'reviewerid' => $userid, 'weight' => 0,
+        ]);
         $write = fn(int $userid) => [
             'event' => $event($userid), 'event_subscriptions' => $feed($userid), 'question_attempt_steps' => $step($userid),
+            'workshop_assessments' => $practice = $practise($userid),
+            'workshop_grades' => (int) $DB->insert_record('workshop_grades', (object) [
+                'assessmentid' => $practice, 'strategy' => 'comments', 'dimensionid' => 1,
+            ]),
+            'block_rss_client' => (int) $DB->insert_record('block_rss_client', (object) [
+                'userid' => $userid, 'title' => 'x', 'preferredtitle' => '', 'description' => '', 'url' => 'x',
+            ]),
         ];
         $leftover = $write(999999999);
         $kept = $write((int) $user->id);
@@ -164,6 +178,84 @@ final class clean_test extends \advanced_testcase {
         $this->assertSame([$guest, 999999998, $guest, $keptid, 0], $pageauthors);
         $this->assertSame([$guest, $keptid, 0], $versionauthors);
         $this->assertEquals([1, 0, 0], $DB->get_fieldset_select('forum_posts', 'deleted', '1 = 1 ORDER BY id'));
+    }
+
+    /**
+     * A site without one of the modules the cleaner reads: the run does not stop at its tables, and does the rest of its work.
+     * Without the quiz nobody can tell whose an attempt is but by who started it, so a kept user's stays.
+     *
+     * @param string[] $tables The tables the site lacks.
+     */
+    #[DataProvider('uninstalled_provider')]
+    public function test_a_module_that_was_uninstalled_does_not_stop_the_run(array $tables): void {
+        global $DB;
+        $user = (int) $this->getDataGenerator()->create_user(['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $gone = 999999999;
+        $attempt = function (array $userids) use ($DB): array {
+            $usage = $DB->insert_record('question_usages', (object) [
+                'contextid' => SYSCONTEXTID, 'component' => 'mod_quiz', 'preferredbehaviour' => 'deferredfeedback',
+            ]);
+            $id = $DB->insert_record('question_attempts', (object) [
+                'questionusageid' => $usage, 'slot' => 1, 'behaviour' => 'manualgraded', 'questionid' => 1, 'maxmark' => 1,
+                'minfraction' => 0, 'timemodified' => 1,
+            ]);
+            $DB->insert_records('question_attempt_steps', array_map(fn($number, $userid) => (object) [
+                'questionattemptid' => $id, 'sequencenumber' => $number, 'state' => 'todo', 'timecreated' => 1,
+                'userid' => $userid,
+            ], array_keys($userids), $userids));
+            return ['questionattemptid' => $id];
+        };
+        $theirs = $attempt([$gone, $gone]);
+        $marked = $attempt([$user, $gone]);
+        // One row of a removed user per module, and the state the run leaves it in.
+        $rows = [
+            'forum_posts' => [['discussion' => 1, 'subject' => 'x', 'message' => 'x', 'attachment' => ''], 'userid'],
+            'wiki_versions' => [['pageid' => 1, 'content' => 'x'], 'userid'],
+            'workshop_assessments' => [['submissionid' => 1], 'reviewerid'],
+            'block_rss_client' => [['title' => 'x', 'preferredtitle' => '', 'description' => '', 'url' => 'x'], 'userid'],
+        ];
+        $ids = [];
+        foreach ($rows as $table => [$fields, $owner]) {
+            $ids[$table] = $DB->insert_record($table, (object) ($fields + [$owner => $gone]));
+        }
+
+        $dbman = $DB->get_manager();
+        foreach ($tables as $number => $table) {
+            $dbman->rename_table(new \xmldb_table($table), "dctest_gone{$number}");
+        }
+        try {
+            $this->execute();
+        } finally {
+            foreach ($tables as $number => $table) {
+                $dbman->rename_table(new \xmldb_table("dctest_gone{$number}"), $table);
+            }
+            $DB->reset_caches();
+        }
+
+        $this->assertSame(0, $DB->count_records('question_attempt_steps', $theirs));
+        $this->assertSame(in_array('quiz_attempts', $tables) ? 2 : 0, $DB->count_records('question_attempt_steps', $marked));
+        foreach ($rows as $table => [, $owner]) {
+            $left = $DB->get_field($table, $owner, ['id' => $ids[$table]]);
+            $done = $table === 'block_rss_client' ? false : guest_user()->id;
+            $this->assertEquals(in_array($table, $tables) ? $gone : $done, $left, $table);
+        }
+    }
+
+    /**
+     * The modules whose tables the cleaner reads.
+     *
+     * @return array
+     */
+    public static function uninstalled_provider(): array {
+        return [
+            'quiz' => [['quiz_attempts']],
+            'forum' => [['forum_discussions', 'forum_posts']],
+            'wiki' => [['wiki_pages', 'wiki_versions', 'wiki_subwikis']],
+            'workshop' => [['workshop_submissions', 'workshop_assessments', 'workshop_grades']],
+            'assignment' => [['assign_submission']],
+            'RSS feeds block' => [['block_rss_client']],
+        ];
     }
 
     /**

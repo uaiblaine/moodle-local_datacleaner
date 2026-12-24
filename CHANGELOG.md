@@ -31,7 +31,7 @@ no longer reach the servers of a file it deletes.
   key to another table is no reference, and core's undeclared ones (`quiz_slots.page`, `lesson.feedback`, `forum.scale`
   and eight more) are listed.
 - Removing users or courses also removes the text behind a field not named after its table: online text, assignment
-  feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, the forum posts of a
+  feedback, a removed course's workshop submissions and assessments, database entries, quiz answers, feedback answers, the forum posts of a
   removed course, individual wikis, grades, SCORM and H5P results.
 - Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
   rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
@@ -51,6 +51,16 @@ no longer reach the servers of a file it deletes.
   id of a deleted scale, or of none.
 - Removing the last person who edited a page of a collaborative wiki no longer deletes the page with every version of it. A
   removed user's individual wiki still goes whole.
+- Removing a user no longer deletes the reviews that user gave in a workshop, the grades of the reviewers who are kept nor
+  the examples a removed teacher wrote. The removed user's submissions stay empty, without their files and what was written
+  about them, and the guest account becomes their author.
+- Removing a teacher no longer deletes the files that teacher uploaded to the courses that are kept, on a site where the
+  check of the guess accepted the field. The files of a removed user's assignment submissions, individual wikis and question
+  attempts go with them.
+- Nor does it delete the RSS feeds that user shared, which the blocks of others show.
+- "Remove users" no longer stops with a database error on a site where the quiz, the forum or the wiki was uninstalled.
+- The scripts of the page that selects the scheduled tasks to disable run again: the name of a task in one of them was not
+  valid JavaScript, which stopped them all.
 - The guest account becomes the author of the forum posts, discussions and wiki versions of removed users: Moodle left a
   discussion out of the list, and failed on the history of a page, when the author did not exist.
 - Their personal calendar events (name, description and location) and the dates of their own overrides and extensions go
