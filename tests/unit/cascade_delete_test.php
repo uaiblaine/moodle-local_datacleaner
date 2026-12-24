@@ -1584,9 +1584,10 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * An RSS feed a removed user shared stays for the blocks of others that show it; the user's own go.
+     * An RSS feed a removed user added stays where a block that is left shows it, shared or not, as only a manager may share
+     * one; so does a shared one, which others may pick. The rest of the user's go, those of the user's own dashboard included.
      */
-    public function test_wash_keeps_the_rss_feeds_a_removed_user_shared(): void {
+    public function test_wash_keeps_the_rss_feeds_that_others_see(): void {
         global $DB;
         // Every guess is accepted.
         set_config('mismatch_threshold', 0, 'local_datacleaner');
@@ -1594,18 +1595,50 @@ final class cascade_delete_test extends advanced_testcase {
         $removed = (int) $generator->create_user()->id;
         $user = (int) $generator->create_user(['username' => 'stayshere'])->id;
         set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
-        $feed = fn(int $userid, int $shared): int => (int) $DB->insert_record('block_rss_client', (object) [
+        $feed = fn(int $userid, int $shared = 0): int => (int) $DB->insert_record('block_rss_client', (object) [
             'userid' => $userid, 'title' => 'News', 'preferredtitle' => '', 'description' => '', 'shared' => $shared,
             'url' => 'https://news.example.com/feed.xml',
         ]);
-        $shared = $feed($removed, 1);
-        $private = $feed($removed, 0);
-        $own = $feed($user, 0);
+        $show = function (\core\context $context, array|string|null $feeds, string $block = 'rss_client') use ($DB): void {
+            $config = is_null($feeds) ? '' : base64_encode(serialize((object) ['title' => 'News', 'rssid' => $feeds]));
+            $DB->insert_record('block_instances', (object) [
+                'blockname' => $block, 'parentcontextid' => $context->id, 'showinsubcontexts' => 0, 'pagetypepattern' => '*',
+                'defaultregion' => 'side-pre', 'defaultweight' => 0, 'configdata' => $config,
+                'timecreated' => time(), 'timemodified' => time(),
+            ]);
+        };
+        $course = \core\context\course::instance($generator->create_course()->id);
+
+        $kept = [
+            'shared, on no block' => $feed($removed, 1),
+            'private, on a block of a course' => $feed($removed),
+            'private, the second one of the same block' => $feed($removed),
+            'private, the only one of a block, stored without a list' => $feed($removed),
+            'private, on the dashboard of a kept user' => $feed($removed),
+            'of a kept user, on no block' => $feed($user),
+        ];
+        [, $first, $second, $single, $dashboard] = array_values($kept);
+        $gone = [
+            'private, on no block' => $feed($removed),
+            'private, on the dashboard of the removed user' => $feed($removed),
+            'private, its id in a block of another kind' => $feed($removed),
+        ];
+        [, $own, $other] = array_values($gone);
+        $show($course, [(string) $first, (string) $second]);
+        $show($course, (string) $single);
+        $show($course, null);
+        $show($course, [(string) $other], 'html');
+        $show(\core\context\user::instance($user), [(string) $dashboard]);
+        $show(\core\context\user::instance($removed), [(string) $own]);
 
         $this->run_wash_of('delete_users');
 
-        $this->assertFalse($DB->record_exists('block_rss_client', ['id' => $private]));
-        $this->assertEquals([$shared, $own], $DB->get_fieldset_select('block_rss_client', 'id', '1 = 1 ORDER BY id'));
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('block_rss_client', ['id' => $id]), "{$what}, kept");
+        }
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('block_rss_client', ['id' => $id]), "{$what}, gone");
+        }
     }
 
     /**

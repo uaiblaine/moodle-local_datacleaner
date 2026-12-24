@@ -341,7 +341,8 @@ Those rows stay when that person goes. "Remove users" itself deletes, on every r
 - the files of the user's assignment submissions, individual wikis and attempts at questions, and every file of the account
   itself. Any other file stays, as course material does whoever uploaded it: that includes what the user attached to
   database entries, glossary entries, lesson essays and blog posts, although no page serves it once its entry is gone;
-- the RSS feeds the user did not share. A shared one stays for the blocks that show it.
+- the RSS feeds that no block shows any more, but the shared ones, which others may pick. A feed on a block of a course, or on
+  the dashboard of somebody who is kept, stays whether it was shared or not.
 
 The text of a page in a collaborative wiki stays whoever wrote it, as in a data deletion of Moodle; a user's individual wiki
 goes whole. The guest account becomes the author of the forum posts, discussions, wiki versions and workshop submissions and

@@ -96,7 +96,7 @@ class clean extends \local_datacleaner\clean {
         self::delete_own_files('assign_submission', 'assignsubmission_file', 'submission_files');
         self::delete_own_files('assign_submission', 'assignsubmission_onlinetext', 'submissions_onlinetext');
         self::delete_own_files('wiki_subwikis', 'mod_wiki', 'attachments');
-        self::delete_private_rss_feeds();
+        self::delete_unseen_rss_feeds();
     }
 
     /**
@@ -251,12 +251,31 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Delete the RSS feeds of users who no longer exist, but those they shared: the blocks of others show these.
+     * Delete the RSS feeds of users who no longer exist, but those a block shows and those others may pick for theirs.
+     *
+     * A block shows its feeds to everybody who sees it, shared or not, and only a manager may share one: the feed a teacher adds
+     * to a course is a private one. The blocks of the removed users' own dashboards went with their contexts.
      */
-    private static function delete_private_rss_feeds(): void {
+    private static function delete_unseen_rss_feeds(): void {
         global $DB;
-        if (self::has_tables('block_rss_client')) {
-            $DB->delete_records_select('block_rss_client', 'shared = 0 AND ' . self::gone_sql('block_rss_client'));
+
+        if (!self::has_tables('block_rss_client')) {
+            return;
+        }
+        $feeds = $DB->get_fieldset_select('block_rss_client', 'id', 'shared = 0 AND ' . self::gone_sql('block_rss_client'));
+        if (!$feeds) {
+            return;
+        }
+        $shown = [];
+        $blocks = $DB->get_recordset('block_instances', ['blockname' => 'rss_client'], '', 'id, configdata');
+        foreach ($blocks as $block) {
+            // A block nobody configured has no data; an old one may name its only feed without a list.
+            $config = $block->configdata ? unserialize_object(base64_decode($block->configdata)) : null;
+            $shown += array_fill_keys((array) ($config->rssid ?? []), true);
+        }
+        $blocks->close();
+        foreach (array_chunk(array_filter($feeds, fn($id) => !isset($shown[$id])), 10000) as $ids) {
+            $DB->delete_records_list('block_rss_client', 'id', $ids);
         }
     }
 

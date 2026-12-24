@@ -57,7 +57,8 @@ no longer reach the servers of a file it deletes.
 - Removing a teacher no longer deletes the files that teacher uploaded to the courses that are kept, on a site where the
   check of the guess accepted the field. The files of a removed user's assignment submissions, individual wikis and question
   attempts go with them.
-- Nor does it delete the RSS feeds that user shared, which the blocks of others show.
+- Nor does it delete the RSS feeds that teacher put on a block of a course that is kept, or shared for others to pick. The
+  user's other feeds go.
 - "Remove users" no longer stops with a database error on a site where the quiz, the forum or the wiki was uninstalled.
 - The scripts of the page that selects the scheduled tasks to disable run again: the name of a task in one of them was not
   valid JavaScript, which stopped them all.
