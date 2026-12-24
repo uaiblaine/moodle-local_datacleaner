@@ -79,7 +79,11 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Delete activity completion, when the deleteactivitycompletion setting is on.
+     * Delete activity completion and the record of who viewed each activity, when the deleteactivitycompletion
+     * setting is on.
+     *
+     * Both go together, as in {@see \completion_info::delete_all_completion_data()}: with the viewed row left, core takes
+     * the activity for already viewed and a student can no longer complete it by opening it.
      *
      * @param array $courses Course ids to delete activity completion for, keyed by id.
      */
@@ -99,9 +103,20 @@ class clean extends \local_datacleaner\clean {
                 );
                 echo "\nWould delete " . count($coursecompletion) . " activity completion records for " .
                         count($courses) . " courses. \n";
+                $viewed = $DB->count_records_select(
+                    'course_modules_viewed',
+                    "coursemoduleid IN (SELECT id FROM {course_modules} WHERE course $sql)",
+                    $params
+                );
+                echo "Would delete {$viewed} activity view records for " . count($courses) . " courses. \n";
             } else {
                 $DB->delete_records_select(
                     'course_modules_completion',
+                    "coursemoduleid IN (SELECT id FROM {course_modules} WHERE course $sql)",
+                    $params
+                );
+                $DB->delete_records_select(
+                    'course_modules_viewed',
                     "coursemoduleid IN (SELECT id FROM {course_modules} WHERE course $sql)",
                     $params
                 );
@@ -127,5 +142,11 @@ class clean extends \local_datacleaner\clean {
         self::next_step();
         self::delete_course_completion(self::$courses);
         self::next_step();
+
+        if (empty(self::$options['dryrun'])) {
+            // The rows went by SQL: drop the copies core keeps, as its own deletion does.
+            \cache::make('core', 'completion')->purge();
+            \cache::make('core', 'coursecompletion')->purge();
+        }
     }
 }

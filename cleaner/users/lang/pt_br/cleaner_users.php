@@ -33,11 +33,12 @@ $string['keepkeptusersmfa_desc'] = 'Define se a limpeza deixa como estavam na pr
 
 Vale só quando a ferramenta de MFA está instalada.';
 $string['keepprofiledata'] = 'Manter os dados de perfil dos usuários limpos';
-$string['keepprofiledata_desc'] = 'Define se a limpeza deixa como estavam na produção os valores dos campos de perfil personalizados, as descrições das fotos de perfil e as trocas de endereço de email pendentes dos usuários que ela limpa.
+$string['keepprofiledata_desc'] = 'Define se a limpeza deixa como estavam na produção os valores dos campos de perfil personalizados, as descrições das fotos de perfil, as trocas de endereço de email pendentes e os endereços de email de notificação e de backpack dos usuários que ela limpa.
 
 * Desmarcado (o padrão): esses valores são removidos de todo usuário limpo.
 * Marcado: eles ficam; nomes, endereços e os demais campos embaralhados são limpos do mesmo jeito.
-* Em ambos os casos, os tokens de web service e de REST, as chaves privadas, os dispositivos móveis, o histórico de senhas, os pedidos de redefinição de senha, os logins OAuth 2 vinculados e os tokens de atualização OAuth 2 de todos os usuários são removidos, e os fatores de MFA também (veja "Manter os fatores de MFA dos usuários mantidos").
+* Em ambos os casos, os tokens de web service e de REST, as chaves privadas, os dispositivos móveis, o histórico de senhas, os pedidos de redefinição de senha, os logins OAuth 2 vinculados, os tokens de atualização OAuth 2 e as conexões de backpack de todos os usuários são removidos, e os fatores de MFA também (veja "Manter os fatores de MFA dos usuários mantidos").
+* Em ambos os casos, os usuários limpos perdem o nome como autor dos arquivos que enviaram, as mensagens SMS enviadas a eles, as linhas nos logs de versões antigas do Moodle e o endereço IP no log padrão.
 
 **Exemplo**: deixe desmarcado numa cópia entregue a desenvolvedores ou a um fornecedor; marque numa cópia interna em que testadores conferem um relatório baseado num campo de perfil personalizado.
 

@@ -22,7 +22,8 @@ namespace cleaner_core;
  * credentials and the keys, tokens and client secrets of its own OAuth 2 server (purging every cache after them),
  * disables the AI providers, SMS gateways and payment gateways and empties their configuration,
  * empties the LTI shared secrets and keys, replaces the LTI 1.3 signing keys of mod_lti and enrol_lti with new ones,
- * deletes every user's lockout secret preference, empties the
+ * deletes every user's lockout secret and the preferences that hold their logins at external services, empties the
+ * secrets of the repository and portfolio instances, deletes the site's registration, empties the
  * messaging tables unless keepmessages is ticked, and can empty the MUC configuration directory ($CFG->dataroot/muc).
  *
  * @package    cleaner_core
@@ -36,17 +37,32 @@ class clean extends \local_datacleaner\clean {
     const TASK = 'Cleaning core tables';
 
     /**
-     * Site-level OAuth 2 credentials removed on every wash: [table, column to blank or null to delete the rows].
+     * Site-level credentials removed on every wash: [table, column to blank or null to delete the rows].
      *
      * Production's tokens and client secrets must not work from a copy. The issuers and system accounts stay, so
      * an administrator of the copy can connect them again; core reads an empty refresh token as not connected.
-     * The users' own OAuth 2 rows are the users cleaner's, for the cleaned users only.
+     * The users' own OAuth 2 rows are the users cleaner's. The registration goes whole: with production's token the
+     * copy's registration task would send the copy's data to the sites directory in production's name.
      */
     const SECRET_ROWS = [
         ['oauth2_access_token', null],
         ['oauth2_system_account', 'refreshtoken'],
         ['oauth2_issuer', 'clientsecret'],
+        ['lti_access_tokens', null],
+        ['registration_hubs', null],
+        ['repository_instances', 'password'],
     ];
+
+    /**
+     * Tables of name and value rows whose secret values are emptied on every wash: the configuration of the repository
+     * and portfolio instances and the users' own portfolio settings (an access token of the external service).
+     *
+     * The names are each plugin's own, so {@see \local_datacleaner\local\secrets::is_secret_name()} judges them.
+     */
+    const SECRET_NAME_TABLES = ['repository_instance_config', 'portfolio_instance_config', 'portfolio_instance_user'];
+
+    /** @var string[] Names {@see SECRET_NAME_TABLES} loses though they do not read as a secret: logins at a service. */
+    const LOGIN_NAMES = ['webdav_user'];
 
     /**
      * Instances of external services whose configuration holds live keys, disabled and emptied on every wash.
@@ -88,11 +104,18 @@ class clean extends \local_datacleaner\clean {
      * Rows deleted on every wash for every user, kept users included: [table, column naming the row, names].
      *
      * The lockout secret core keeps as a user preference signs the unlock link mailed to a locked-out account,
-     * so a copy that kept production's value would honour production's links. It lives here, not in the users
-     * cleaner, because that one narrows its rules by user and by the keepprofiledata setting, and this is neither.
+     * so a copy that kept production's value would honour production's links. The badges_email_verify preferences are a
+     * pending backpack connection, password included, and the repository_flickr ones the user's access token there. They
+     * live here, not in the users cleaner, because that one narrows its rules by user and by the keepprofiledata setting,
+     * and these are neither.
      */
     const NAMED_ROWS = [
-        ['user_preferences', 'name', ['login_lockout_secret']],
+        ['user_preferences', 'name', [
+            'login_lockout_secret',
+            'badges_email_verify_secret', 'badges_email_verify_address',
+            'badges_email_verify_backpackid', 'badges_email_verify_password',
+            'repository_flickr_access_token', 'repository_flickr_access_token_secret',
+        ]],
     ];
 
     /**
@@ -161,6 +184,9 @@ class clean extends \local_datacleaner\clean {
      *
      * Only tables from $DB->get_tables() are considered, so a listed name the site does not have
      * (e.g. message_working) is skipped.
+     *
+     * The MUC configuration goes before anything that writes or purges a cache: a copied dataroot brings
+     * production's, and a purge through it empties production's own cache server when the copy can reach it.
      */
     public static function execute() {
         global $DB, $CFG;
@@ -219,25 +245,60 @@ class clean extends \local_datacleaner\clean {
                 printf("%s\n", get_string('woulddeletemuc', 'cleaner_core'));
             }
         } else {
-            // Printed regardless of the verbose option.
-            printf("%s\n", get_string('willtruncatetables', 'cleaner_core', count($tablelist)));
-            foreach ($tablelist as $table) {
-                printf("\r   - %s\n", $table);
-                $DB->delete_records($table);
-            }
-            self::clear_rows($tables, $keepmessages, false);
-            self::renew_lti_keys(false);
-            self::clear_oauth2_server($tables, false);
-
             if ($deletemucfile) {
                 printf("%s\n", get_string('willdeletemuc', 'cleaner_core'));
                 if (!remove_dir($mucdirectory, true)) {
                     printf("%s\n", get_string('errordeletingdir', 'local_datacleaner', $mucdirectory));
                 }
+                // The stores loaded from the deleted file are dropped: from here on this process uses core's defaults.
+                \core_cache\factory::reset();
+                self::drop_held_loaders();
             }
+            printf("%s\n", get_string('willpurgestores', 'cleaner_core', self::cache_stores()));
+
+            // Printed regardless of the verbose option.
+            printf("%s\n", get_string('willtruncatetables', 'cleaner_core', count($tablelist)));
+            foreach ($tablelist as $table) {
+                printf("\r   - %s\n", $table);
+                // An empty conditions array makes delete_records() use DELETE: with null it issues TRUNCATE, which
+                // PostgreSQL refuses on a table a foreign key references, and a wash that was killed left such a
+                // key on message.
+                $DB->delete_records($table, []);
+            }
+            self::clear_rows($tables, $keepmessages, false);
+            self::renew_lti_keys(false);
+            self::clear_oauth2_server($tables, false);
         }
 
         printf("\n");
+    }
+
+    /**
+     * Make the two objects that hold a cache loader for the whole process take new ones.
+     *
+     * \core_cache\factory::reset() leaves a loader somebody holds as it is, so the string manager and the database object
+     * would go on purging and writing the stores of the deleted file. $DB offers no way to let go of its loader without
+     * purging through it first ({@see \moodle_database::reset_caches()}), hence the reflection.
+     */
+    private static function drop_held_loaders(): void {
+        global $DB;
+
+        get_string_manager(true);
+        (new \ReflectionProperty(\moodle_database::class, 'metacache'))->setValue($DB, null);
+    }
+
+    /**
+     * The cache stores this process has loaded, those a purge empties, by name and plugin; never their configuration,
+     * which may hold a password.
+     *
+     * @return string For example 'default_application (file), redis (redis)'.
+     */
+    private static function cache_stores(): string {
+        $stores = [];
+        foreach (\core_cache\factory::instance()->create_config_instance()->get_all_stores() as $name => $store) {
+            $stores[] = "{$name} ({$store['plugin']})";
+        }
+        return implode(', ', $stores);
     }
 
     /**
@@ -290,7 +351,8 @@ class clean extends \local_datacleaner\clean {
 
     /**
      * Disable the AI providers, SMS gateways and payment gateways and empty their configuration, and empty the
-     * LTI shared secrets and keys, and delete the lockout secret preference of every user; in a dry run print
+     * LTI shared secrets and keys and the secrets of the repository and portfolio instances, and delete the
+     * {@see NAMED_ROWS} preferences of every user; in a dry run print
      * how many rows each would change (counts only, never a value) and write nothing.
      *
      * A table the site does not have is skipped.
@@ -333,6 +395,30 @@ class clean extends \local_datacleaner\clean {
                 printf("   - %s: %d\n", $label, $DB->count_records_select($table, $select, $params));
             } else {
                 $DB->set_field_select($table, $column, '', $select, $params);
+            }
+        }
+
+        foreach (self::SECRET_NAME_TABLES as $table) {
+            if (!in_array($table, $tables, true)) {
+                continue;
+            }
+            $names = array_filter(
+                $DB->get_fieldset_sql("SELECT DISTINCT name FROM {{$table}}"),
+                fn($name) => in_array($name, self::LOGIN_NAMES, true)
+                    || \local_datacleaner\local\secrets::is_secret_name($name)
+            );
+            $count = 0;
+            if ($names) {
+                [$insql, $params] = $DB->get_in_or_equal($names, SQL_PARAMS_NAMED, 'secretname');
+                $select = "name {$insql} AND " . $DB->sql_isnotempty($table, 'value', true, true);
+                if ($dryrun) {
+                    $count = $DB->count_records_select($table, $select, $params);
+                } else {
+                    $DB->set_field_select($table, 'value', '', $select, $params);
+                }
+            }
+            if ($dryrun) {
+                printf("   - %s.value: %d\n", $table, $count);
             }
         }
 

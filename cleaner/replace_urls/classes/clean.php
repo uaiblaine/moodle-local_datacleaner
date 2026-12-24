@@ -86,13 +86,35 @@ class clean extends \local_datacleaner\clean {
      * The settings holding a production URL that the wash reads to refuse itself: [table, plugin or null, name].
      *
      * Replacing the production URL in them would turn the safeguard into the copy's own URL, so the
-     * replacement never keeps a change to them, whatever the 'cleanconfig' option says.
+     * replacement never keeps a change to them, whatever the 'cleanconfig' option says. The cleaner's own two URLs stay
+     * as well: the next run would otherwise look for the copy's address instead of production's.
      */
     const PROTECTED_SETTINGS = [
         ['config', null, 'original_wwwroot'],
         ['config_plugins', 'local_datacleaner', 'original_wwwroot'],
         ['config_plugins', 'local_envbar', 'prodwwwroot'],
+        ['config_plugins', 'cleaner_replace_urls', 'origsiteurl'],
+        ['config_plugins', 'cleaner_replace_urls', 'newsiteurl'],
     ];
+
+    /**
+     * The replacements to run in order, each a [search, replace] pair.
+     *
+     * When the new URL contains the original (the copy adds a port or a suffix to production's host), replacing it in a
+     * text an earlier run already changed would add the port again on every run. The new URL is first turned back into the
+     * original, so any number of runs gives the same text and one that stopped half way is completed by the next.
+     *
+     * @param string $orig The original URL.
+     * @param string $new The new URL.
+     * @return array
+     */
+    public static function get_replacements(string $orig, string $new): array {
+        $replacements = [[$orig, $new]];
+        if ($new !== $orig && str_contains($new, $orig)) {
+            array_unshift($replacements, [$new, $orig]);
+        }
+        return $replacements;
+    }
 
     /**
      * Returns a list of tables to replace in.
@@ -253,7 +275,9 @@ class clean extends \local_datacleaner\clean {
                         if ($verbose) {
                             mtrace("  {$label} — {$count} row(s)");
                         }
-                        $DB->replace_all_text($table, $column, self::$config->origsiteurl, self::$config->newsiteurl);
+                        foreach (self::get_replacements(self::$config->origsiteurl, self::$config->newsiteurl) as [$from, $to]) {
+                            $DB->replace_all_text($table, $column, $from, $to);
+                        }
                     } else if ($verbose) {
                         mtrace("  {$label} — 0 rows, skipping");
                     }
@@ -304,7 +328,9 @@ class clean extends \local_datacleaner\clean {
             if (!isset(self::$options['verbose']) || self::$options['verbose'] == true) {
                 mtrace("Replacing using $function function ...");
             }
-            $function(self::$config->origsiteurl, self::$config->newsiteurl);
+            foreach (self::get_replacements(self::$config->origsiteurl, self::$config->newsiteurl) as [$from, $to]) {
+                $function($from, $to);
+            }
             self::next_step();
         }
 

@@ -24,7 +24,7 @@
 
 $string['name'] = 'Config name';
 $string['names'] = 'Config items to delete';
-$string['names_desc'] = 'A list of config item names, one per line, which if matched will be deleted. You can use the % wildcard to match multiple names.';
+$string['names_desc'] = 'A list of config item names, one per line, which if matched will be deleted. You can use the % wildcard to match multiple names. The changes of a matched item go from the config changes report too, and so do those of every setting that holds a secret.';
 $string['pluginname'] = 'Delete config';
 $string['preview'] = 'Config items that would be deleted';
 $string['previewempty'] = 'No config item matches the names and values above.';

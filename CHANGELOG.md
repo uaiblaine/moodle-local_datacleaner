@@ -1,5 +1,53 @@
 # Changelog
 
+## [2026122400] - Unreleased (fork 2026010130+uai.9)
+
+**Upgrade:** a wash removes more than before. On the copy, connect the backpacks, the WebDAV, Equella and portfolio
+instances again and register the site again if the copy needs them. A copy with cache servers of its own in
+`muc/config.php` must untick "Delete muc file" or configure them again after the wash, as before; the purges of the wash
+no longer reach the servers of a file it deletes.
+
+### Security
+
+- The users cleaner removes every user's backpack login (`badge_backpack`: the address and password typed for the
+  provider, the site's own included) with the collections imported through it. The core cleaner empties the passwords,
+  secrets and WebDAV logins of the repository and portfolio instances and the users' portfolio tokens, deletes the site's
+  registration, the LTI access tokens, the pending backpack connections and the Flickr tokens kept in preferences.
+- The config cleaner deletes what production's config changes log, the standard log's copy of it and the saved admin
+  presets hold of the settings it removes, and of every setting that holds a secret: the reCAPTCHA, Airnotifier and
+  geoPlugin keys were readable there after the wash.
+- The users cleaner removes what names a cleaned user beside the user id: the author of the files, the SMS messages, the
+  rows of the logs of old Moodle versions and the IP address in the standard log. The notification address goes with the
+  profile data.
+- The email cleaner appends its suffix to the notification address of the user's preferences too. With "Notification
+  email override" on, the copy mailed real people there.
+- The management page names the recorded production site whenever it is another one: a production site that changed its
+  address is no longer recognised by the address check, and nothing said so.
+
+### Fixed
+
+- Removing courses or users no longer deletes quiz slots, lessons, lesson answers, wiki versions and other rows of the
+  courses that are kept because a number in them equals the id of a deleted activity. A field `install.xml` declares as a
+  key to another table is no reference, and core's undeclared ones (`quiz_slots.page`, `lesson.feedback`, `forum.scale`
+  and eight more) are listed.
+- Removing users or courses also removes the text behind a field not named after its table: online text, assignment
+  feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki
+  pages, grades, SCORM and H5P results.
+- A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
+  others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
+- The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration
+  cache, and the site identifier from the bootstrap files. A real wash ends with a purge of every cache, which covers the
+  custom SQL cleaners.
+- "Replace URLs" gives the same text on every run when the copy's address begins with production's: each run added the
+  port or suffix again. It also keeps its own two URLs when it replaces in the config tables.
+- "Delete activity completion" deletes the record of who viewed each activity and purges core's completion caches. A
+  student could not complete a "must view" activity again.
+- On PostgreSQL a wash that was killed no longer stops the next one at the core cleaner, which truncated a table one of
+  the leftover foreign keys references.
+- The core cleaner deletes the cache configuration before it purges anything, so the purge no longer goes through the
+  cache servers of production the file names, and prints the stores it purges. The language string and database metadata
+  caches, which Moodle holds open for the whole run, are opened again on the default stores.
+
 ## [2026122100] - 2026-12-21 (fork 2026010130+uai.8)
 
 Merge of upstream `catalyst/MOODLE_500_STABLE` up to `2026010130`.

@@ -61,6 +61,7 @@ $string['original_wwwroot_desc'] = 'The address of the production site, the one 
 
 **Example**: https://moodle.example.edu';
 $string['original_wwwroot_pinned'] = 'config.php sets this address ($CFG->local_datacleaner_original_wwwroot), so it cannot be changed here.';
+$string['otherproduction'] = 'The recorded production site is {$a}, another site than this one. On a copy, this is as it should be: change nothing. On a production site that changed its address, save the new address under "Production site URL" in the general settings: until then the check of the address does not protect this site.';
 $string['pluginname'] = 'Data cleaner';
 $string['postwashcompleted'] = 'Postwash task completed.';
 $string['postwashrunning'] = 'Running postwash task...';

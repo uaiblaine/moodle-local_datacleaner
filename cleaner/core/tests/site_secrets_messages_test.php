@@ -433,4 +433,213 @@ final class site_secrets_messages_test extends \advanced_testcase {
         $this->run_cleaner();
         $this->assertSame('{}', $DB->get_field('sms_gateways', 'config', ['id' => $ids['sms_gateways']]));
     }
+
+    /**
+     * The secrets of the repository and portfolio instances, the site's registration, the LTI access tokens and the logins
+     * at external services in user preferences go; the server's address, another preference and the instance stay. A dry
+     * run counts them and writes nothing.
+     */
+    public function test_external_service_credentials_go(): void {
+        global $DB;
+
+        $config = [
+            'repository_instance_config' => [
+                'webdav_server' => 'dav.example.com', 'webdav_user' => 'production', 'webdav_password' => 'Hunter2',
+                'equella_teacher_sharedsecret' => 'Hunter2',
+            ],
+            'portfolio_instance_config' => ['visible' => '1', 'sharedsecret' => 'Hunter2', 'secret' => 'Hunter2'],
+            'portfolio_instance_user' => ['visible' => '1', 'accesstoken' => 'Hunter2', 'accesstokensecret' => 'Hunter2'],
+        ];
+        foreach ($config as $table => $rows) {
+            foreach ($rows as $name => $value) {
+                $DB->insert_record($table, (object) [
+                    'instanceid' => 1, 'instance' => 1, 'userid' => 2, 'name' => $name, 'value' => $value,
+                ]);
+            }
+        }
+        $repositoryid = $DB->insert_record('repository_instances', (object) [
+            'name' => 'Share', 'typeid' => 1, 'userid' => 0, 'contextid' => 1, 'username' => 'production',
+            'password' => 'Hunter2', 'timecreated' => 1, 'timemodified' => 1,
+        ]);
+        $DB->insert_record('registration_hubs', (object) [
+            'token' => 'Hunter2', 'hubname' => 'Sites', 'huburl' => 'https://sites.example', 'confirmed' => 1,
+            'secret' => 'Hunter2',
+        ]);
+        $DB->insert_record('lti_access_tokens', (object) [
+            'typeid' => 1, 'scope' => 'x', 'token' => 'Hunter2', 'validuntil' => time() + 3600, 'timecreated' => time(),
+        ]);
+        $user = $this->getDataGenerator()->create_user();
+        $names = [
+            'badges_email_verify_secret', 'badges_email_verify_address', 'badges_email_verify_backpackid',
+            'badges_email_verify_password', 'repository_flickr_access_token', 'repository_flickr_access_token_secret',
+        ];
+        foreach (array_merge($names, ['htmleditor']) as $name) {
+            set_user_preference($name, 'Hunter2', $user->id);
+        }
+
+        $output = $this->run_cleaner(true);
+        $this->assertStringContainsString('- repository_instance_config.value: 3', $output);
+        $this->assertStringContainsString('- portfolio_instance_config.value: 2', $output);
+        $this->assertStringContainsString('- portfolio_instance_user.value: 2', $output);
+        $this->assertStringContainsString('- registration_hubs: 1', $output);
+        $this->assertStringNotContainsString('Hunter2', $output);
+        $this->assertSame(1, $DB->count_records('registration_hubs'));
+        $this->assertSame('Hunter2', $DB->get_field('repository_instance_config', 'value', ['name' => 'webdav_password']));
+
+        $this->run_cleaner();
+
+        $secrets = [
+            'repository_instance_config' => ['webdav_server' => 'dav.example.com', 'webdav_user' => '', 'webdav_password' => '',
+                'equella_teacher_sharedsecret' => ''],
+            'portfolio_instance_config' => ['visible' => '1', 'sharedsecret' => '', 'secret' => ''],
+            'portfolio_instance_user' => ['visible' => '1', 'accesstoken' => '', 'accesstokensecret' => ''],
+        ];
+        foreach ($secrets as $table => $rows) {
+            foreach ($rows as $name => $value) {
+                $left = (string) $DB->get_field($table, 'value', ['name' => $name], MUST_EXIST);
+                $this->assertSame($value, $left, "{$table} {$name}");
+            }
+        }
+        $this->assertSame('', (string) $DB->get_field('repository_instances', 'password', ['id' => $repositoryid], MUST_EXIST));
+        $this->assertSame(0, $DB->count_records('registration_hubs'));
+        $this->assertSame(0, $DB->count_records('lti_access_tokens'));
+        foreach ($names as $name) {
+            $this->assertFalse($DB->record_exists('user_preferences', ['userid' => $user->id, 'name' => $name]), $name);
+        }
+        $this->assertTrue($DB->record_exists('user_preferences', ['userid' => $user->id, 'name' => 'htmleditor']));
+    }
+
+    /**
+     * A foreign key on message that a killed wash left behind does not stop the next one: PostgreSQL refuses to truncate a
+     * referenced table, and deletes its rows.
+     */
+    public function test_leftover_foreign_key_does_not_stop_the_wash(): void {
+        global $DB;
+        if ($DB->get_dbfamily() !== 'postgres') {
+            $this->markTestSkipped('The wash adds foreign keys on PostgreSQL only.');
+        }
+        // Core deletes instead of truncating while a transaction is open, the test's own among them.
+        $this->preventResetByRollback();
+        $DB->insert_record('message', (object) ['useridfrom' => 2, 'useridto' => 2, 'timecreated' => 1]);
+        $DB->execute('ALTER TABLE {message_popup} ADD CONSTRAINT c_datacleaner_left
+                        FOREIGN KEY (messageid) REFERENCES {message}(id) ON DELETE CASCADE');
+        try {
+            $this->run_cleaner();
+            $this->assertSame(0, $DB->count_records('message'));
+        } finally {
+            $DB->execute('ALTER TABLE {message_popup} DROP CONSTRAINT c_datacleaner_left');
+        }
+    }
+
+    /**
+     * With the MUC configuration deleted, no cache is purged through the stores it names: the file goes first and this
+     * process loads core's defaults. With the file kept its stores are purged (the control), and the output names them.
+     *
+     * @param bool $delete Whether the cleaner deletes the file.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('muc_provider')]
+    public function test_deleted_muc_configuration_is_not_purged_through(bool $delete): void {
+        global $CFG;
+        set_config('deletemucfile', (int) $delete, 'cleaner_core');
+
+        // A store outside the cache directory, as production's cache server is, holding a cached string.
+        $path = make_request_directory();
+        $config = \core_cache\factory::instance()->create_config_instance();
+        $config->phpunit_add_file_store('production');
+        $config->phpunit_edit_store_config('production', ['path' => $path]);
+        $config->phpunit_add_definition('phpunit/datacleaner', [
+            'mode' => \core_cache\store::MODE_APPLICATION, 'component' => 'phpunit', 'area' => 'datacleaner',
+        ], false);
+        $config->phpunit_add_definition_mapping('phpunit/datacleaner', 'production', 1);
+        \cache::make('phpunit', 'datacleaner')->set('key', 'of production');
+        $files = fn() => count(array_filter(
+            iterator_to_array(new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)
+            )),
+            fn($file) => $file->isFile() && str_ends_with($file->getFilename(), '.cache')
+        ));
+        $this->assertSame(1, $files());
+
+        make_writable_directory("{$CFG->dataroot}/muc");
+        $written = "{$CFG->dataroot}/muc/written.txt";
+        file_put_contents($written, 'by production');
+
+        $output = $this->run_cleaner();
+
+        $this->assertSame(!$delete, file_exists($written));
+        $this->assertSame($delete ? 1 : 0, $files());
+        $this->assertSame(!$delete, str_contains($output, 'production (file)'));
+        $this->assertStringContainsString('default_application (file)', $output);
+        $this->assertStringNotContainsString($path, $output);
+    }
+
+    /**
+     * The two values of deletemucfile.
+     *
+     * @return array
+     */
+    public static function muc_provider(): array {
+        return ['file deleted' => [true], 'file kept' => [false]];
+    }
+
+    /**
+     * The string manager and the database object hold cache loaders of their own from before the file is deleted: the
+     * purges and the writes of the wash go through new ones. With the file kept theirs are purged (the control).
+     *
+     * @param bool $delete Whether the cleaner deletes the file.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('muc_provider')]
+    public function test_loaders_held_from_the_deleted_muc_configuration_are_dropped(bool $delete): void {
+        global $CFG, $DB;
+        set_config('deletemucfile', (int) $delete, 'cleaner_core');
+
+        $path = make_request_directory();
+        $config = \core_cache\factory::instance()->create_config_instance();
+        $config->phpunit_add_file_store('production');
+        $config->phpunit_edit_store_config('production', ['path' => $path]);
+        foreach (['core/string', 'core/langmenu', 'core/databasemeta'] as $definition) {
+            $config->phpunit_add_definition_mapping($definition, 'production', 1);
+        }
+        // The loaders are taken from the mapping, as in a process that started on production's file.
+        \core_cache\factory::instance()->reset_cache_instances();
+        $CFG->langstringcache = 1;
+        set_config('langrev', time());
+        $DB->reset_caches();
+        $manager = get_string_manager(true);
+        $getmetacache = new \ReflectionMethod(\moodle_database::class, 'get_metacache');
+        try {
+            (new \ReflectionProperty($manager, 'cache'))->getValue($manager)->set('datacleaner', 'marker of string');
+            (new \ReflectionProperty($manager, 'menucache'))->getValue($manager)->set('datacleaner', 'marker of langmenu');
+            $getmetacache->invoke($DB)->set('datacleaner', 'marker of databasemeta');
+            $markers = function () use ($path): array {
+                $found = [];
+                $files = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($files as $file) {
+                    if (preg_match('/marker of (\w+)/', file_get_contents($file->getPathname()), $matches)) {
+                        $found[] = $matches[1];
+                    }
+                }
+                sort($found);
+                return $found;
+            };
+            $this->assertSame(['databasemeta', 'langmenu', 'string'], $markers());
+
+            $this->run_cleaner();
+
+            $this->assertSame($delete ? ['databasemeta', 'langmenu', 'string'] : [], $markers());
+            // What the rest of the wash caches goes to the default stores too.
+            get_string_manager()->get_list_of_translations();
+            (new \ReflectionProperty(get_string_manager(), 'cache'))->getValue(get_string_manager())
+                ->set('datacleaner', 'marker of afterwards');
+            $getmetacache->invoke($DB)->set('datacleaner', 'marker of afterwards');
+            $this->assertSame(!$delete, in_array('afterwards', $markers(), true));
+        } finally {
+            // Neither object may keep a loader of the test's store.
+            \core_cache\factory::reset();
+            get_string_manager(true);
+            $DB->reset_caches();
+        }
+    }
 }

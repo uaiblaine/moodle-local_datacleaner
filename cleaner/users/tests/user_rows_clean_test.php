@@ -45,6 +45,7 @@ final class user_rows_clean_test extends \advanced_testcase {
         'oauth2_refresh_token',
         'rest_api_tokens',
         'badge_backpack_oauth2',
+        'badge_backpack',
     ];
 
     /** @var string[] The credential tables keepkeptusersmfa spares for the kept users. */
@@ -137,6 +138,11 @@ final class user_rows_clean_test extends \advanced_testcase {
             'usermodified' => 2, 'timecreated' => $now, 'timemodified' => $now, 'userid' => $userid, 'issuerid' => 1,
             'externalbackpackid' => 1, 'token' => "backpack{$userid}", 'refreshtoken' => "backpackrefresh{$userid}",
         ]);
+        $backpackid = $DB->insert_record('badge_backpack', (object) [
+            'userid' => $userid, 'email' => "backpack{$userid}@example.com", 'backpackuid' => 0, 'password' => "typed{$userid}",
+            'externalbackpackid' => 1,
+        ]);
+        $DB->insert_record('badge_external', (object) ['backpackid' => $backpackid, 'collectionid' => 1, 'assertion' => '{}']);
         $DB->insert_record('user_info_data', (object) [
             'userid' => $userid, 'fieldid' => 1, 'data' => "Profile value {$userid}", 'dataformat' => 0,
         ]);
@@ -372,8 +378,8 @@ final class user_rows_clean_test extends \advanced_testcase {
     public function test_orphan_rows_go(): void {
         $this->add_orphan_rows();
         $tables = array_merge(self::SECRET_TABLES, ['user_info_data', 'user_preferences']);
-        // One row in each of the twelve credential tables and in user_info_data, four preferences.
-        $this->assertSame(17, $this->orphan_rows($tables));
+        // One row in each of the thirteen credential tables and in user_info_data, four preferences.
+        $this->assertSame(18, $this->orphan_rows($tables));
 
         $this->run_cleaner();
 
@@ -465,5 +471,129 @@ final class user_rows_clean_test extends \advanced_testcase {
         $this->assertStringContainsString('- user_info_data: 2', $output);
         $this->assertSame(1, $this->rows('tool_mfa', $this->admin));
         $this->assertSame(1, $this->orphan_rows(['tool_mfa']));
+    }
+
+    /**
+     * The backpack connections go for every user and for the site itself (user id 0), with the collections imported
+     * through them.
+     */
+    public function test_backpack_logins_go_with_their_collections(): void {
+        global $DB;
+
+        $this->add_user_rows(0);
+        $this->assertSame(4, $DB->count_records('badge_external'));
+
+        $output = $this->run_cleaner(true);
+        $this->assertStringContainsString('- badge_backpack: 4', $output);
+        $this->assertStringNotContainsString("typed{$this->cleaned->id}", $output);
+        $this->assertSame(4, $DB->count_records('badge_backpack'));
+
+        $this->run_cleaner();
+        $this->assertSame(0, $DB->count_records('badge_backpack'));
+        $this->assertSame(0, $DB->count_records('badge_external'));
+    }
+
+    /**
+     * Insert what names a user beside the user id: a file of a course activity with its author, an SMS, a row of the two
+     * logs before the log stores and one of the standard log, and the address notifications go to.
+     *
+     * @param int|null $userid The user; null for rows that name none.
+     * @return array The ids of the rows, by table.
+     */
+    private function add_traces(?int $userid): array {
+        global $DB;
+
+        $context = \context_module::instance(
+            $this->getDataGenerator()->create_module('page', ['course' => $this->getDataGenerator()->create_course()->id])->cmid
+        );
+        $file = get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => 'mod_page', 'filearea' => 'content', 'itemid' => 0, 'filepath' => '/',
+            'filename' => 'essay.txt', 'userid' => $userid, 'author' => 'Real Name', 'license' => 'cc',
+        ], 'x');
+        $now = time();
+        $ids = [
+            'files' => (int) $file->get_id(),
+            'sms_messages' => (int) $DB->insert_record('sms_messages', (object) [
+                'recipientnumber' => '+5561999990000', 'content' => 'Your code', 'component' => 'core', 'messagetype' => 'x',
+                'recipientuserid' => $userid, 'timecreated' => $now,
+            ]),
+        ];
+        if ($userid === null) {
+            return $ids;
+        }
+        $ids['log'] = (int) $DB->insert_record('log', (object) [
+            'time' => $now, 'userid' => $userid, 'ip' => '203.0.113.7', 'module' => 'user', 'action' => 'login', 'url' => '',
+            'info' => '',
+        ]);
+        $ids['mnet_log'] = (int) $DB->insert_record('mnet_log', (object) [
+            'time' => $now, 'userid' => $userid, 'ip' => '203.0.113.7', 'coursename' => '', 'module' => 'user',
+            'action' => 'login', 'url' => '', 'info' => '',
+        ]);
+        $ids['logstore_standard_log'] = (int) $DB->insert_record('logstore_standard_log', (object) [
+            'eventname' => '\core\event\course_viewed', 'component' => 'core', 'action' => 'viewed', 'target' => 'course',
+            'crud' => 'r', 'edulevel' => 2, 'contextid' => 1, 'contextlevel' => 10, 'contextinstanceid' => 0,
+            'userid' => $userid, 'anonymous' => 0, 'timecreated' => $now, 'ip' => '203.0.113.7',
+        ]);
+        set_user_preference('message_processor_email_email', 'real.name@example.com', $userid);
+        return $ids;
+    }
+
+    /**
+     * Nothing beside a cleaned user's id says who it was: the author of the files, the phone number, the IP addresses and
+     * the notification address go, keepprofiledata sparing only the last; the kept user's stay.
+     *
+     * @param bool $keepprofiledata Whether the setting is ticked.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('keep_profile_data_provider')]
+    public function test_traces_of_cleaned_users_go(bool $keepprofiledata): void {
+        global $DB;
+
+        set_config('keepprofiledata', (int) $keepprofiledata, 'cleaner_users');
+        $cleaned = $this->add_traces((int) $this->cleaned->id);
+        $kept = $this->add_traces((int) $this->keptuser->id);
+        $nobody = $this->add_traces(null);
+
+        $output = $this->run_cleaner(true);
+        // The cleaned user's and the row that names nobody; the directory entry core adds beside a file has no author.
+        $this->assertStringContainsString('- files.author: 2', $output);
+        $this->assertStringContainsString('- sms_messages: 2', $output);
+        $this->assertStringNotContainsString('Real Name', $output);
+        $this->assertSame('Real Name', $DB->get_field('files', 'author', ['id' => $cleaned['files']]));
+
+        $this->run_cleaner();
+
+        $this->assertSame('', (string) $DB->get_field('files', 'author', ['id' => $cleaned['files']], MUST_EXIST));
+        $this->assertSame('', (string) $DB->get_field('files', 'author', ['id' => $nobody['files']], MUST_EXIST));
+        foreach (['sms_messages', 'log', 'mnet_log'] as $table) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $cleaned[$table]]), $table);
+            $this->assertTrue($DB->record_exists($table, ['id' => $kept[$table]]), $table);
+        }
+        $this->assertFalse($DB->record_exists('sms_messages', ['id' => $nobody['sms_messages']]));
+        // The event stays for the reports, without the address it came from.
+        $ip = fn(array $ids) => (string) $DB->get_field(
+            'logstore_standard_log',
+            'ip',
+            ['id' => $ids['logstore_standard_log']],
+            MUST_EXIST
+        );
+        $this->assertSame('', $ip($cleaned));
+        $this->assertSame('203.0.113.7', $ip($kept));
+        $this->assertSame('Real Name', $DB->get_field('files', 'author', ['id' => $kept['files']]));
+
+        $address = fn(\stdClass $user) => $DB->record_exists(
+            'user_preferences',
+            ['userid' => $user->id, 'name' => 'message_processor_email_email']
+        );
+        $this->assertSame($keepprofiledata, $address($this->cleaned));
+        $this->assertTrue($address($this->keptuser));
+    }
+
+    /**
+     * The two values of keepprofiledata.
+     *
+     * @return array
+     */
+    public static function keep_profile_data_provider(): array {
+        return ['profile data removed' => [false], 'profile data kept' => [true]];
     }
 }

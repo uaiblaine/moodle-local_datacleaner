@@ -740,4 +740,271 @@ final class cascade_delete_test extends advanced_testcase {
             ['dctest_pb', 'dctest_x', 'dctest_pbid'],
         ], $this->references());
     }
+
+    /**
+     * Run the discovery from the course over the named core tables, recording references on every database.
+     *
+     * @param string[] $names Core tables.
+     * @param string $parent The parent to start from.
+     */
+    private function discover_core(array $names, string $parent): void {
+        $all = (new \ReflectionMethod(schema_add_cascade_delete::class, 'get_xml_schema'))->invoke(null);
+        $schema = new \xmldb_structure('dccore');
+        foreach ($names as $name) {
+            $table = clone($all->getTable($name));
+            $table->setPrevious(null);
+            $table->setNext(null);
+            $schema->addTable($table);
+        }
+        ob_start();
+        try {
+            schema_add_cascade_delete::execute($parent, $schema, self::PORTABLE);
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    /**
+     * Deleting an old course takes its page and its feedback, and not the quiz slots, lessons and lesson answers of the
+     * kept course whose page number, switch or lesson page id happens to equal the deleted activity's id.
+     */
+    public function test_deleted_course_keeps_what_only_shares_a_number(): void {
+        global $DB;
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $old = $generator->create_course();
+        $kept = $generator->create_course();
+        $page = $generator->create_module('page', ['course' => $old->id]);
+        // The first feedback of a site has the id that lesson.feedback holds by default.
+        $feedback = $DB->get_record(
+            'feedback',
+            ['id' => $generator->create_module('feedback', ['course' => $old->id])->id],
+            '*',
+            MUST_EXIST
+        );
+        $DB->delete_records('feedback', ['id' => $feedback->id]);
+        $feedback->id = 1;
+        $DB->import_record('feedback', $feedback);
+        $quiz = $generator->create_module('quiz', ['course' => $kept->id]);
+        $oldquiz = $generator->create_module('quiz', ['course' => $old->id]);
+        $lesson = $generator->create_module('lesson', ['course' => $kept->id]);
+        $slot = fn(int $quizid) => (int) $DB->insert_record('quiz_slots', (object) [
+            'slot' => 1, 'quizid' => $quizid, 'page' => $page->id, 'maxmark' => 1, 'requireprevious' => 0,
+        ]);
+        $keptslot = $slot($quiz->id);
+        $oldslot = $slot($oldquiz->id);
+        $DB->set_field('lesson', 'feedback', $feedback->id, ['id' => $lesson->id]);
+        $lessonpage = (int) $DB->insert_record('lesson_pages', (object) [
+            'lessonid' => $lesson->id, 'title' => 'x', 'contents' => 'x',
+        ]);
+        // The answer's page id is the deleted mod_page's: the two tables number their rows on their own.
+        $answer = (int) $DB->insert_record('lesson_answers', (object) ['lessonid' => $lesson->id, 'pageid' => $page->id]);
+
+        $this->discover_core(
+            ['course', 'page', 'feedback', 'quiz', 'quiz_slots', 'lesson', 'lesson_pages', 'lesson_answers'],
+            'course'
+        );
+        $DB->delete_records('course', ['id' => $old->id]);
+        $this->sweep(self::PORTABLE);
+
+        // Control: the old course's own rows went, the slot of its quiz among them.
+        $this->assertFalse($DB->record_exists('page', ['id' => $page->id]));
+        $this->assertFalse($DB->record_exists('feedback', ['id' => $feedback->id]));
+        $this->assertFalse($DB->record_exists('quiz_slots', ['id' => $oldslot]));
+        $this->assertTrue($DB->record_exists('quiz_slots', ['id' => $keptslot]));
+        $this->assertTrue($DB->record_exists('lesson', ['id' => $lesson->id]));
+        $this->assertTrue($DB->record_exists('lesson_pages', ['id' => $lessonpage]));
+        $this->assertTrue($DB->record_exists('lesson_answers', ['id' => $answer]));
+    }
+
+    /**
+     * What a deleted user wrote goes with the row it hangs off: the essay, the workshop submission and its assessment, the
+     * database entry's text, the quiz answer and the feedback answer. The kept user's stay, and so does a row whose
+     * reference is 0, on a small table where the check against the data would have refused the reference.
+     */
+    public function test_deleted_user_loses_the_text_they_wrote(): void {
+        global $DB;
+        $deleted = $this->getDataGenerator()->create_user();
+        $kept = $this->getDataGenerator()->create_user();
+        $now = time();
+        $rows = [];
+        foreach (['deleted' => $deleted, 'kept' => $kept] as $whose => $user) {
+            $submission = $DB->insert_record('assign_submission', (object) [
+                'assignment' => 1, 'userid' => $user->id, 'timecreated' => $now, 'timemodified' => $now, 'status' => 'submitted',
+            ]);
+            $rows[$whose]['assignsubmission_onlinetext'] = $DB->insert_record('assignsubmission_onlinetext', (object) [
+                'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
+            ]);
+            $rows[$whose]['workshop_submissions'] = $DB->insert_record('workshop_submissions', (object) [
+                'workshopid' => 1, 'authorid' => $user->id, 'timecreated' => $now, 'timemodified' => $now, 'title' => 'x',
+                'content' => 'x',
+            ]);
+            $rows[$whose]['workshop_assessments'] = $DB->insert_record('workshop_assessments', (object) [
+                'submissionid' => $rows[$whose]['workshop_submissions'], 'reviewerid' => $kept->id, 'weight' => 1,
+            ]);
+            $record = $DB->insert_record('data_records', (object) [
+                'userid' => $user->id, 'dataid' => 1, 'timecreated' => $now, 'timemodified' => $now,
+            ]);
+            $rows[$whose]['data_content'] = $DB->insert_record('data_content', (object) [
+                'fieldid' => 1, 'recordid' => $record, 'content' => 'x',
+            ]);
+            $step = $DB->insert_record('question_attempt_steps', (object) [
+                'questionattemptid' => $user->id, 'sequencenumber' => 0, 'state' => 'complete', 'timecreated' => $now,
+                'userid' => $user->id,
+            ]);
+            $rows[$whose]['question_attempt_step_data'] = $DB->insert_record('question_attempt_step_data', (object) [
+                'attemptstepid' => $step, 'name' => 'answer', 'value' => 'x',
+            ]);
+            $completed = $DB->insert_record('feedback_completed', (object) ['feedback' => 1, 'userid' => $user->id]);
+            $rows[$whose]['feedback_value'] = $DB->insert_record('feedback_value', (object) [
+                'item' => 0, 'completed' => $completed, 'value' => 'x',
+            ]);
+        }
+        $unnamed = $DB->insert_record('data_content', (object) ['fieldid' => 1, 'recordid' => 0, 'content' => 'x']);
+
+        $this->discover_core([
+            'user', 'assign_submission', 'assignsubmission_onlinetext', 'workshop_submissions', 'workshop_assessments',
+            'data_records', 'data_content', 'question_attempt_steps', 'question_attempt_step_data', 'feedback_completed',
+            'feedback_value',
+        ], 'user');
+        $DB->delete_records('user', ['id' => $deleted->id]);
+        $this->sweep(self::PORTABLE);
+
+        foreach ($rows['kept'] as $table => $id) {
+            $this->assertTrue($DB->record_exists($table, ['id' => $id]), "{$table} of the kept user");
+        }
+        foreach ($rows['deleted'] as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), "{$table} of the deleted user");
+        }
+        $this->assertTrue($DB->record_exists('data_content', ['id' => $unnamed]));
+    }
+
+    /**
+     * Core stores a team submission with userid 0: it names no user, so the check of the guessed user reference leaves it,
+     * and with it the group's text, though the share of such rows is under the threshold. The submission of a user who
+     * no longer exists goes with its text (the control).
+     */
+    public function test_team_submissions_and_their_text_are_kept(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $now = time();
+        $submit = function (int $userid, int $groupid, int $attempt) use ($DB, $now): array {
+            $submission = (int) $DB->insert_record('assign_submission', (object) [
+                'assignment' => 1, 'userid' => $userid, 'groupid' => $groupid, 'attemptnumber' => $attempt,
+                'timecreated' => $now, 'timemodified' => $now, 'status' => 'submitted',
+            ]);
+            return [$submission, (int) $DB->insert_record('assignsubmission_onlinetext', (object) [
+                'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
+            ])];
+        };
+        for ($i = 0; $i < 150; $i++) {
+            $submit((int) $user->id, 0, $i);
+        }
+        $teams = [$submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0)];
+        [$orphan, $orphantext] = $submit(999999999, 0, 0);
+
+        $this->discover_core(['user', 'assign_submission', 'assignsubmission_onlinetext'], 'user');
+        $this->sweep(self::PORTABLE);
+
+        // The reference was accepted, so the rows were under the threshold.
+        $this->assertContains(['user', 'assign_submission', 'userid'], $this->references());
+        $this->assertFalse($DB->record_exists('assign_submission', ['id' => $orphan]));
+        $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $orphantext]));
+        foreach ($teams as [$submission, $text]) {
+            $this->assertTrue($DB->record_exists('assign_submission', ['id' => $submission]));
+            $this->assertTrue($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+    }
+
+    /**
+     * The check of a guessed reference deletes the rows that name a parent that is gone and keeps those whose field is
+     * NULL or 0, under the threshold and with a threshold of 0; the reference still takes the rows of a deleted parent,
+     * through the foreign key on PostgreSQL and the sweep elsewhere.
+     *
+     * @param int $threshold The mismatch_threshold setting.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('threshold_provider')]
+    public function test_guessed_reference_keeps_empty_fields(int $threshold): void {
+        global $DB;
+        set_config('mismatch_threshold', $threshold, 'local_datacleaner');
+        $pa1 = $this->row('dctest_pa');
+        $pa2 = $this->row('dctest_pa');
+        $rows = array_fill(0, 150, (object) ['name' => 'k', 'dctest_paid' => $pa2]);
+        $DB->insert_records('dctest_kid', $rows);
+        $kid = $this->row('dctest_kid', ['dctest_paid' => $pa1]);
+        $null = $this->row('dctest_kid');
+        $zero = $this->row('dctest_kid', ['dctest_paid' => 0]);
+        $orphan = $this->row('dctest_kid', ['dctest_paid' => 999999]);
+
+        $this->discover(['dctest_pa', 'dctest_kid'], 'dctest_pa', null);
+
+        $postgres = $DB->get_dbfamily() === 'postgres';
+        $this->assertSame($postgres ? 1 : 0, $this->foreign_keys('dctest_kid'));
+        $this->assertCount($postgres ? 0 : 1, $this->references());
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $orphan]));
+
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->sweep(null);
+
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $null]));
+        $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $zero]));
+        $this->assertSame(150, $DB->count_records('dctest_kid', ['dctest_paid' => $pa2]));
+    }
+
+    /**
+     * The two branches of the check that delete the orphans.
+     *
+     * @return array
+     */
+    public static function threshold_provider(): array {
+        return ['under the threshold' => [5], 'no threshold' => [0]];
+    }
+
+    /**
+     * The orphans of a content reference go whatever their share of the table, a row whose field is NULL or 0 stays, and
+     * on PostgreSQL the foreign key is added over it and cascades.
+     */
+    public function test_content_reference_keeps_empty_fields(): void {
+        global $DB;
+        [$pa1, , $kid1, $kid2] = $this->family_tree();
+        $null = $this->row('dctest_kid');
+        $zero = $this->row('dctest_kid', ['dctest_paid' => 0]);
+        $orphan = $this->row('dctest_kid', ['dctest_paid' => 999999]);
+
+        $added = (new \ReflectionMethod(schema_add_cascade_delete::class, 'try_add_cascade_delete'))
+            ->invoke(null, 'dctest_pa', 'dctest_kid', 'dctest_paid', 'u_dctest_paid', null, true);
+        $this->assertTrue($added);
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $orphan]));
+
+        $DB->delete_records('dctest_pa', ['id' => $pa1]);
+        $this->sweep(null);
+
+        $this->assertFalse($DB->record_exists('dctest_kid', ['id' => $kid1]));
+        foreach ([$kid2, $null, $zero] as $id) {
+            $this->assertTrue($DB->record_exists('dctest_kid', ['id' => $id]));
+        }
+    }
+
+    /**
+     * The discovery a real wash runs over the core tables reaches the content references: a foreign key each on
+     * PostgreSQL, a recorded reference elsewhere.
+     */
+    public function test_run_wash_reaches_the_content_references(): void {
+        cascadeprobe::$table = 'dctest_pa';
+        cascadeprobe::$id = 0;
+        $fields = [
+            'data_content' => 'recordid', 'question_attempt_step_data' => 'attemptstepid',
+            'scorm_scoes_value' => 'attemptid', 'workshop_grades' => 'assessmentid',
+        ];
+        $reached = [];
+        $this->run_probe_wash(function () use ($fields, &$reached): void {
+            foreach ($fields as $table => $field) {
+                $reached[$table] = schema_add_cascade_delete::is_supported()
+                    ? $this->foreign_keys($table) > 0
+                    : in_array([$table, $field], array_map(fn($reference) => array_slice($reference, 1), $this->references()));
+            }
+        });
+        $this->assertSame(array_fill_keys(array_keys($fields), true), $reached);
+    }
 }

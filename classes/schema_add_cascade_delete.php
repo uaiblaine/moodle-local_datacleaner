@@ -29,6 +29,10 @@ use core\base;
  * InnoDB foreign key rebuilds the table): it records the accepted references, and {@see sweep()} deletes
  * the rows they leave orphaned after each cleaner that deletes users or courses.
  *
+ * Two facts of install.xml correct the guess: a field whose declared foreign key names another table is never a
+ * reference to this one ({@see is_declared_elsewhere()}), and the tables that hold what a user wrote under a field not
+ * named after its parent are listed by hand ({@see CONTENT_REFERENCES}).
+ *
  * @package    local_datacleaner
  * @copyright  2015 Nigel Cunningham <nigelc@catalyst-au.net>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -89,7 +93,10 @@ class schema_add_cascade_delete extends clean {
     /**
      * Fields whose names look like a reference to the parent's id but are not, as [parent][child][field].
      *
-     * For example competency_usercomp.grade is the competency's own grade, not a grade_grades id. Not exhaustive.
+     * For example competency_usercomp.grade is the competency's own grade, not a grade_grades id, quiz_slots.page a page
+     * number and lesson.feedback a switch. Only fields with no declared foreign key need an entry (the declared ones are
+     * read, {@see is_declared_elsewhere()}), and only core's are listed: cascade_core_schema_test fails on a field
+     * core adds until somebody decides on it.
      */
     protected const NOT_FOREIGN_KEYS = [
         'grade_grades' => [
@@ -98,6 +105,72 @@ class schema_add_cascade_delete extends clean {
             'competency_usercompplan' => ['grade' => 1],
             'competency_evidence' => ['grade' => 1],
         ],
+        'page' => [
+            'quiz_slots' => ['page' => 1],
+            'wiki_synonyms' => ['pageid' => 1],
+            'wiki_locks' => ['pageid' => 1],
+        ],
+        'feedback' => ['lesson' => ['feedback' => 1]],
+        'scale' => [
+            'forum' => ['scale' => 1],
+            'glossary' => ['scale' => 1],
+            'data' => ['scale' => 1],
+        ],
+        'choice' => [
+            'qtype_ddimageortext_drops' => ['choice' => 1],
+            'qtype_ddmarker_drops' => ['choice' => 1],
+        ],
+        'comments' => ['data' => ['comments' => 1]],
+        'rating' => ['post' => ['rating' => 1]],
+        'post' => ['forum_read' => ['postid' => 1]],
+        'resource' => ['enrol_lti_resource_link' => ['resourceid' => 1]],
+    ];
+
+    /**
+     * Declared foreign keys that name the wrong table, as [child][field] => the table whose ids the field holds.
+     *
+     * mod_lti declares lti_tool_settings.coursemoduleid as a key to lti and stores the course module's id there.
+     */
+    protected const MISDECLARED_KEYS = [
+        'lti_tool_settings' => ['coursemoduleid' => 'course_modules'],
+    ];
+
+    /**
+     * References to what a user wrote or received that the name rule misses, as [parent][child] => fields.
+     *
+     * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
+     * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
+     * courses that are kept. {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
+     */
+    protected const CONTENT_REFERENCES = [
+        'user' => [
+            'workshop_submissions' => ['authorid'],
+            'workshop_assessments' => ['reviewerid'],
+            'badge_manual_award' => ['recipientid'],
+            'notifications' => ['useridto'],
+        ],
+        'question_attempt_steps' => ['question_attempt_step_data' => ['attemptstepid']],
+        'grade_items' => ['grade_grades' => ['itemid']],
+        'data_records' => ['data_content' => ['recordid']],
+        'feedback_item' => ['feedback_value' => ['item'], 'feedback_valuetmp' => ['item']],
+        'feedback_completed' => ['feedback_value' => ['completed']],
+        'feedback_completedtmp' => ['feedback_valuetmp' => ['completed']],
+        'forum_discussions' => ['forum_posts' => ['discussion']],
+        'h5pactivity_attempts' => ['h5pactivity_attempts_results' => ['attemptid']],
+        'scorm_attempt' => ['scorm_scoes_value' => ['attemptid']],
+        'wiki_subwikis' => ['wiki_pages' => ['subwikiid']],
+        'wiki_pages' => ['wiki_versions' => ['pageid']],
+        'workshop_submissions' => ['workshop_assessments' => ['submissionid']],
+        'workshop_assessments' => ['workshop_grades' => ['assessmentid']],
+    ];
+
+    /**
+     * Prefix of the subplugin tables whose declared foreign keys to the parent are content references too, by parent:
+     * assignsubmission_onlinetext.submission, assignfeedback_comments.grade and those of any other subplugin.
+     */
+    protected const SUBPLUGIN_CONTENT = [
+        'assign_submission' => 'assignsubmission_',
+        'assign_grades' => 'assignfeedback_',
     ];
 
     /**
@@ -113,6 +186,59 @@ class schema_add_cascade_delete extends clean {
      */
     protected static function can_foreign_key_be_added(string $parenttable, string $childtable, string $field): bool {
         return !isset(self::NOT_FOREIGN_KEYS[$parenttable][$childtable][$field]);
+    }
+
+    /**
+     * The tables a field's declared single-column foreign keys to an id name, with {@see MISDECLARED_KEYS} corrected.
+     *
+     * @param \xmldb_table $table The table, as install.xml declares it.
+     * @param string $fieldname The field.
+     * @return string[] Table names; empty when no key is declared on the field alone.
+     */
+    private static function get_declared_parents(\xmldb_table $table, string $fieldname): array {
+        $parents = [];
+        foreach ($table->getKeys() as $key) {
+            if (
+                in_array($key->getType(), [XMLDB_KEY_FOREIGN, XMLDB_KEY_FOREIGN_UNIQUE])
+                && $key->getFields() === [$fieldname] && $key->getRefFields() === ['id']
+            ) {
+                $parents[] = self::MISDECLARED_KEYS[$table->getName()][$fieldname] ?? $key->getRefTable();
+            }
+        }
+        return $parents;
+    }
+
+    /**
+     * Does install.xml declare that the field holds the ids of another table than this parent?
+     *
+     * lesson_answers.pageid is named like a reference to page (mod_page) and declared as one to lesson_pages: its values
+     * match page ids by chance, so the check against the data cannot tell.
+     *
+     * @param string $parent The parent table.
+     * @param \xmldb_table $table The child table.
+     * @param string $fieldname The child field.
+     * @return bool
+     */
+    private static function is_declared_elsewhere(string $parent, \xmldb_table $table, string $fieldname): bool {
+        $declared = self::get_declared_parents($table, $fieldname);
+        return $declared && !in_array($parent, $declared, true);
+    }
+
+    /**
+     * Is the field one of the references to users' content the name rule misses ({@see CONTENT_REFERENCES})?
+     *
+     * @param string $parent The parent table.
+     * @param \xmldb_table $table The child table.
+     * @param string $fieldname The child field.
+     * @return bool
+     */
+    private static function is_content_reference(string $parent, \xmldb_table $table, string $fieldname): bool {
+        $tablename = $table->getName();
+        if (in_array($fieldname, self::CONTENT_REFERENCES[$parent][$tablename] ?? [], true)) {
+            return true;
+        }
+        return isset(self::SUBPLUGIN_CONTENT[$parent]) && str_starts_with($tablename, self::SUBPLUGIN_CONTENT[$parent])
+            && in_array($parent, self::get_declared_parents($table, $fieldname), true);
     }
 
     /**
@@ -235,18 +361,34 @@ class schema_add_cascade_delete extends clean {
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
-     * A NULL field counts as an orphan here, on every database. The same check runs on every database;
-     * a statement the database refuses throws to the caller.
+     * A row whose field is NULL or 0 (a team submission's userid) names no parent: it counts as a mismatch and is never
+     * deleted. The same check runs on every database; a statement the database refuses throws to the caller.
+     *
+     * A content reference is known, not guessed: it is accepted whatever the data says, and its orphans are deleted
+     * whatever their share.
      *
      * @param string $parent The parent (one) table in the relationship.
      * @param string $tablename The child (many) table in the relationship.
      * @param string $fieldname The child field that may contain the parent id.
      * @param string|null $dbfamily The database family; the site's when null.
+     * @param bool $content Whether the field is one of {@see is_content_reference()}.
      * @return bool Whether the field is taken for a reference.
      * @throws \dml_exception When the database refuses a statement.
      */
-    private static function qualify_reference(string $parent, string $tablename, string $fieldname, ?string $dbfamily): bool {
+    private static function qualify_reference(
+        string $parent,
+        string $tablename,
+        string $fieldname,
+        ?string $dbfamily,
+        bool $content = false
+    ): bool {
         global $DB;
+
+        if ($content) {
+            self::debug("Deleting the rows of {$tablename} whose {$fieldname} names no {$parent} row.\n");
+            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
+            return true;
+        }
 
         $config = get_config('local_datacleaner');
         $mismatchlimit = isset($config->mismatch_threshold) ? $config->mismatch_threshold : 5;
@@ -264,7 +406,7 @@ class schema_add_cascade_delete extends clean {
                 $total = $DB->count_records($tablename);
                 if ($total > 100 && ($conflicts / $total) < ($mismatchlimit / 100)) {
                     self::debug("Deleting {$conflicts} of {$total} records from {$tablename} that don't match {$parent} ... ");
-                    $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+                    $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
                 } else {
                     if ($conflicts < $total) {
                         $percentage = round($conflicts * 100 / $total, 2);
@@ -282,13 +424,14 @@ class schema_add_cascade_delete extends clean {
                 }
             }
         } else {
-            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, false, $dbfamily));
+            $DB->execute(self::orphan_delete_sql($parent, $tablename, $fieldname, $dbfamily));
         }
         return true;
     }
 
     /**
-     * The statement that deletes the child rows whose field names no parent row.
+     * The statement that deletes the child rows whose field names no parent row; a NULL or 0 field names no parent, so
+     * its row is no orphan and stays.
      *
      * MySQL and MariaDB get their multi-table DELETE with a LEFT JOIN; every other database, PostgreSQL
      * included, the NOT EXISTS form, which PostgreSQL plans as an anti-join.
@@ -296,8 +439,6 @@ class schema_add_cascade_delete extends clean {
      * @param string $parent The parent table.
      * @param string $child The child table.
      * @param string $field The child field that holds the parent id.
-     * @param bool $keepnull Whether a NULL field is kept, as a foreign key keeps it ({@see sweep()}); without it a
-     *                       NULL field is an orphan, as in {@see qualify_reference()}.
      * @param string|null $dbfamily The database family; the site's when null.
      * @return string
      */
@@ -305,18 +446,17 @@ class schema_add_cascade_delete extends clean {
         string $parent,
         string $child,
         string $field,
-        bool $keepnull,
         ?string $dbfamily = null
     ): string {
         global $DB;
 
         if (($dbfamily ?? $DB->get_dbfamily()) === 'mysql') {
-            $keep = $keepnull ? " AND c.{$field} IS NOT NULL" : '';
-            return "DELETE c FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field} WHERE p.id IS NULL{$keep}";
+            return "DELETE c FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field}
+                     WHERE p.id IS NULL AND c.{$field} <> 0";
         }
-        $keep = $keepnull ? " AND {{$child}}.{$field} IS NOT NULL" : '';
         return "DELETE FROM {{$child}} WHERE NOT EXISTS (
-                    SELECT 1 FROM {{$parent}} WHERE {{$child}}.{$field} = {{$parent}}.id){$keep}";
+                    SELECT 1 FROM {{$parent}} WHERE {{$child}}.{$field} = {{$parent}}.id)
+                  AND {{$child}}.{$field} <> 0";
     }
 
     /**
@@ -331,10 +471,18 @@ class schema_add_cascade_delete extends clean {
      * @param string $fieldname The child field that may contain the parent id.
      * @param string $indexname The indexname upon which to base the constraint name.
      * @param string|null $dbfamily The database family; the site's when null.
+     * @param bool $content Whether the field is one of {@see is_content_reference()}.
      *
      * @return bool Whether a relationship was added or recorded.
      */
-    private static function try_add_cascade_delete($parent, $tablename, $fieldname, $indexname, ?string $dbfamily = null) {
+    private static function try_add_cascade_delete(
+        $parent,
+        $tablename,
+        $fieldname,
+        $indexname,
+        ?string $dbfamily = null,
+        bool $content = false
+    ) {
         global $DB;
 
         if (!self::can_foreign_key_be_added($parent, $tablename, $fieldname)) {
@@ -343,19 +491,21 @@ class schema_add_cascade_delete extends clean {
         }
 
         if (!self::is_supported($dbfamily)) {
-            return self::try_record_reference($parent, $tablename, $fieldname, $dbfamily);
+            return self::try_record_reference($parent, $tablename, $fieldname, $dbfamily, $content);
         }
 
         try {
-            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily)) {
+            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily, $content)) {
                 return false;
             }
+            // PostgreSQL would refuse the key over a row whose field is 0; NOT VALID leaves the rows there unchecked and
+            // still cascades.
             self::debug("Adding cascade delete to {$tablename}, field {$fieldname} for deletions from table {$parent} ... ");
             $DB->execute("ALTER TABLE {{$tablename}}
                        ADD CONSTRAINT c_{$indexname}
                           FOREIGN KEY ({$fieldname})
                            REFERENCES {{$parent}}(id)
-                    ON DELETE CASCADE");
+                    ON DELETE CASCADE NOT VALID");
             self::add_constraint_removal_query("ALTER TABLE {{$tablename}} DROP CONSTRAINT c_{$indexname}");
             self::debug("success.\n");
             return true;
@@ -392,11 +542,18 @@ class schema_add_cascade_delete extends clean {
      * @param string $tablename The child table.
      * @param string $fieldname The child field that may contain the parent id.
      * @param string|null $dbfamily The database family; the site's when null.
+     * @param bool $content Whether the field is one of {@see is_content_reference()}.
      * @return bool Whether the reference was recorded.
      */
-    private static function try_record_reference(string $parent, string $tablename, string $fieldname, ?string $dbfamily): bool {
+    private static function try_record_reference(
+        string $parent,
+        string $tablename,
+        string $fieldname,
+        ?string $dbfamily,
+        bool $content = false
+    ): bool {
         try {
-            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily)) {
+            if (!self::qualify_reference($parent, $tablename, $fieldname, $dbfamily, $content)) {
                 return false;
             }
         } catch (\dml_exception $e) {
@@ -415,7 +572,7 @@ class schema_add_cascade_delete extends clean {
      * discovery order, a parent's before its children's, so the rows a reference deletes leave their own
      * children orphaned in time for the later references of the same pass. A reference earlier in the order
      * whose parent loses rows later in the pass needs another one: passes repeat until one finds nothing, at
-     * most one per reference plus one. A NULL field is never swept, as a foreign key never deletes its row.
+     * most one per reference plus one. A NULL or 0 field is never swept: it names no parent.
      * A reference whose statement fails is reported and left out of the later passes. Through the wash a dry
      * run records no reference, so the sweep has nothing to count; called with recorded references it counts one
      * pass and deletes nothing. PostgreSQL records no reference, so there nothing runs. The sweep cannot tell an
@@ -440,7 +597,7 @@ class schema_add_cascade_delete extends clean {
                 try {
                     $count = $DB->count_records_sql(
                         "SELECT COUNT('x') FROM {{$child}} c LEFT JOIN {{$parent}} p ON p.id = c.{$field}
-                          WHERE p.id IS NULL AND c.{$field} IS NOT NULL"
+                          WHERE p.id IS NULL AND c.{$field} <> 0"
                     );
                     if (!$count) {
                         continue;
@@ -448,7 +605,7 @@ class schema_add_cascade_delete extends clean {
                     if ($dryrun) {
                         mtrace("Would delete {$count} rows of {$child} whose {$field} names no {$parent} row.");
                     } else {
-                        $DB->execute(self::orphan_delete_sql($parent, $child, $field, true, $dbfamily));
+                        $DB->execute(self::orphan_delete_sql($parent, $child, $field, $dbfamily));
                         mtrace("Deleted {$count} rows of {$child} whose {$field} names no {$parent} row.");
                     }
                     $found += $count;
@@ -564,10 +721,13 @@ class schema_add_cascade_delete extends clean {
                     continue;
                 }
                 $fieldname = $field->getName();
-                $willuse = self::will_use_table($checks, $fieldname);
+                $willuse = self::will_use_table($checks, $fieldname)
+                    && !self::is_declared_elsewhere($parent, $table, $fieldname)
+                    && self::can_foreign_key_be_added($parent, $tablename, $fieldname);
+                $content = !$willuse && self::is_content_reference($parent, $table, $fieldname);
 
-                if ($willuse) {
-                    self::debug(($willuse ? 'X ' : '  ') . " {$parent}: {$fieldname} in {$tablename}\n");
+                if ($willuse || $content) {
+                    self::debug(($willuse ? 'X ' : 'C ') . " {$parent}: {$fieldname} in {$tablename}\n");
 
                     unset(self::$unrelated[$tablename]);
 
@@ -581,13 +741,14 @@ class schema_add_cascade_delete extends clean {
                     }
 
                     if (!$indexname) {
-                        $indexname = "u_{$parent}";
+                        // The field in the name: two content references of a table to one parent get a key each.
+                        $indexname = $content ? "u_{$fieldname}" : "u_{$parent}";
                     }
 
                     if (self::$options['dryrun']) {
                         self::$numcascadedeletes++;
                     } else {
-                        if (!self::try_add_cascade_delete($parent, $tablename, $fieldname, $indexname, $dbfamily)) {
+                        if (!self::try_add_cascade_delete($parent, $tablename, $fieldname, $indexname, $dbfamily, $content)) {
                             continue;
                         }
                     }

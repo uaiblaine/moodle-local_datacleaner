@@ -90,6 +90,13 @@ if (!\local_datacleaner\lib::is_original_wwwroot_set() && !\local_datacleaner\li
     );
 }
 
+// Another site is recorded as production: right on a copy, a safeguard lost on a production site that changed its address.
+// Information without the button above, which on a copy would replace the witness of production.
+$otherwwwroot = \local_datacleaner\lib::get_other_stored_wwwroot();
+if ($otherwwwroot !== null) {
+    echo $OUTPUT->notification(get_string('otherproduction', 'local_datacleaner', s($otherwwwroot)), 'info', false);
+}
+
 $plugins = \local_datacleaner\plugininfo\cleaner::get_plugins_by_sortorder();
 
 if (!$plugins) {

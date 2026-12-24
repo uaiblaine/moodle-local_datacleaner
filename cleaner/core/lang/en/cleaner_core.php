@@ -23,7 +23,7 @@
  */
 
 $string['deletemucfile'] = 'Delete muc file';
-$string['deletemucfile_desc'] = 'Delete the muc configuration file.';
+$string['deletemucfile_desc'] = 'Delete the cache (MUC) configuration file, before the wash purges any cache. Untick it only when that file describes this copy\'s own cache servers: with production\'s file, the purges reach production\'s servers when the copy can connect to them.';
 $string['keepmessages'] = 'Keep messages and notifications';
 $string['keepmessages_desc'] = 'Whether the wash leaves the messages, conversations and notifications as production had them.
 
@@ -38,17 +38,18 @@ $string['keepmessages_desc'] = 'Whether the wash leaves the messages, conversati
 $string['messageskept'] = 'Messages, conversations and notifications are kept.';
 $string['pluginname'] = 'Cleanup core';
 $string['privacy:metadata'] = 'The cleaner core plugin does not store any personal data.';
-$string['willclearintegrations'] = 'Will disable the AI providers, SMS gateways and payment gateways and empty their configuration, and empty the LTI shared secrets.';
+$string['willclearintegrations'] = 'Will disable the AI providers, SMS gateways and payment gateways and empty their configuration, empty the LTI shared secrets and the secrets of the repository and portfolio instances, and delete the logins at external services kept in user preferences.';
 $string['willclearmessages'] = 'Will empty the messages, conversations and notifications.';
 $string['willclearoauth2server'] = 'Will remove the keys, tokens, authorisation codes, consents and client secrets of this site\'s OAuth 2 server, and purge all caches.';
-$string['willclearsecrets'] = 'Will remove the site\'s OAuth 2 tokens and client secrets.';
+$string['willclearsecrets'] = 'Will remove the site\'s OAuth 2 tokens and client secrets, its LTI access tokens and its registration.';
 $string['willdeletemuc'] = 'Will delete muc file.';
+$string['willpurgestores'] = 'Will purge the caches through these cache stores: {$a}.';
 $string['willrenewltikeys'] = 'Will replace the LTI 1.3 signing keys of the External tool activity and of the Publish as LTI tool enrolment method with new ones.';
 $string['willtruncatetables'] = 'Will truncate {$a} tables.';
-$string['wouldclearintegrations'] = 'Would disable these AI providers, SMS gateways and payment gateways and empty their configuration, and empty these LTI shared secrets:';
+$string['wouldclearintegrations'] = 'Would disable these AI providers, SMS gateways and payment gateways and empty their configuration, empty these LTI, repository and portfolio secrets, and delete these user preferences:';
 $string['wouldclearmessages'] = 'Would remove these messages, conversations and notifications:';
 $string['wouldclearoauth2server'] = 'Would remove these keys and rows of this site\'s OAuth 2 server, and purge all caches:';
-$string['wouldclearsecrets'] = 'Would remove or blank these OAuth 2 credentials:';
+$string['wouldclearsecrets'] = 'Would remove or blank these credentials of the site:';
 $string['woulddeletemuc'] = 'Would delete muc file.';
 $string['wouldrenewltikeys'] = 'Would replace these LTI 1.3 signing keys with new ones:';
 $string['wouldtruncatetables'] = 'Would truncate {$a} tables.';

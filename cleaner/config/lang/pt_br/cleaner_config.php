@@ -24,7 +24,7 @@
 
 $string['name'] = 'Nome da configuração';
 $string['names'] = 'Itens de configuração a excluir';
-$string['names_desc'] = 'Lista de nomes de itens de configuração, um por linha, que serão excluídos se coincidirem. Use o curinga % para coincidir vários nomes.';
+$string['names_desc'] = 'Lista de nomes de itens de configuração, um por linha, que serão excluídos se coincidirem. Use o curinga % para coincidir vários nomes. As alterações de um item que coincide também saem do relatório de alterações de configuração, assim como as de toda configuração que guarda um segredo.';
 $string['pluginname'] = 'Excluir configurações';
 $string['preview'] = 'Itens de configuração que seriam excluídos';
 $string['previewempty'] = 'Nenhum item de configuração corresponde aos nomes e valores acima.';

@@ -1088,6 +1088,9 @@ abstract class clean {
      * delete foreign keys are added once, before the first cleaner that needs them; on a database other than
      * PostgreSQL the references are recorded instead, and swept after each such cleaner.
      *
+     * A real wash ends with a purge of every cache, also when a cleaner throws: several cleaners, and the custom SQL
+     * above all, change rows core has cached (settings, courses, users) without telling core.
+     *
      * @param array $plugins The plugins to run.
      * @param mixed $options The options to pass to the plugins; this method also reads 'filter' (run only
      *                       the cleaner of that name), 'run-pre-wash', 'run-post-wash', 'dryrun' and 'force'
@@ -1133,7 +1136,13 @@ abstract class clean {
             if (!empty($options['filter'])) {
                 self::log("Filtering to ONLY run: {$options['filter']}\n");
             }
-            self::run_cleaners($plugins, $options, !empty($reasons));
+            try {
+                self::run_cleaners($plugins, $options, !empty($reasons));
+            } finally {
+                if (!$dryrun) {
+                    purge_all_caches();
+                }
+            }
         } finally {
             if ($lock) {
                 $lock->release();

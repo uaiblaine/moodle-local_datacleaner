@@ -49,6 +49,9 @@ class clean extends \local_datacleaner\clean {
      * from a copy for the kept users (site administrators, keepusernames, the minimum age window) either, and the
      * rows of a user already deleted (orphans, which MySQL and MariaDB leave because the delete_users cleaner
      * runs first) go with them. The one exception is {@see MFA_TABLES} while keepkeptusersmfa is ticked.
+     *
+     * badge_backpack holds the address and password each user typed for a backpack provider, and those of the site itself
+     * (user id 0), which go too; badge_external hangs off its rows and goes first.
      */
     const SECRET_ROWS = [
         ['external_tokens', 'userid', null],
@@ -63,6 +66,8 @@ class clean extends \local_datacleaner\clean {
         ['oauth2_refresh_token', 'userid', null],
         ['rest_api_tokens', 'userid', null],
         ['badge_backpack_oauth2', 'userid', null],
+        ['badge_external', 'backpackid', null],
+        ['badge_backpack', 'userid', null],
         ['user', 'id', 'secret'],
     ];
 
@@ -70,19 +75,40 @@ class clean extends \local_datacleaner\clean {
     const MFA_TABLES = ['tool_mfa', 'tool_mfa_secrets', 'tool_mfa_auth'];
 
     /**
+     * Rows of the cleaned users removed or blanked whatever keepprofiledata says: a name, a phone number or an IP
+     * address stored beside the user id undoes the scrambling with one query. The rows of a user that no longer
+     * exists, and those with no user, go too.
+     *
+     * Same shape as {@see SECRET_ROWS}. files.author is the full name core wrote at the upload; a file with no user loses
+     * it as well, since a restore leaves the author of a user it did not bring. The rows of sms_messages hold the phone
+     * number and the text. log and mnet_log are core's logs before the log stores.
+     */
+    const TRACE_ROWS = [
+        ['files', 'userid', 'author'],
+        ['sms_messages', 'recipientuserid', null],
+        ['log', 'userid', null],
+        ['mnet_log', 'userid', null],
+        ['logstore_standard_log', 'userid', 'ip'],
+    ];
+
+    /**
      * Rows of the cleaned users removed or blanked unless keepprofiledata is ticked: personal data the scrambler
      * does not reach. The rows of a user that no longer exists go too.
      *
      * Same shape as {@see SECRET_ROWS}, with an optional fourth element: [column => allowed values] narrowing the
-     * rows. The preferences are those of a pending email change; newemailkey is the name before 4.x and may
-     * survive on an old site. The name filter narrows the cleaned users' rows only: the orphan clause of
+     * rows. The preferences are those of a pending email change (newemailkey is the name before 4.x and may
+     * survive on an old site), the address notifications go to instead of the account's, and a pending backpack
+     * connection. The name filter narrows the cleaned users' rows only: the orphan clause of
      * {@see get_rule_selects()} ignores it on purpose, so every preference of a user that no longer exists goes
      * (those rows are junk, and the user's other preferences would otherwise outlive the account).
      */
     const PROFILE_ROWS = [
         ['user_info_data', 'userid', null],
         ['user', 'id', 'imagealt'],
-        ['user_preferences', 'userid', null, ['name' => ['newemail', 'newemailkey', 'newemailattemptsleft']]],
+        ['user_preferences', 'userid', null, ['name' => [
+            'newemail', 'newemailkey', 'newemailattemptsleft', 'message_processor_email_email',
+            'badges_email_verify_address', 'badges_email_verify_secret', 'badges_email_verify_password',
+        ]]],
     ];
 
     /**
@@ -150,7 +176,7 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Remove or blank every user's credentials and secrets and the cleaned users' profile data, or in a dry run
+     * Remove or blank every user's credentials and secrets and the cleaned users' traces and profile data, or in a dry run
      * print how many rows each table would lose (counts only, never a value) and write nothing.
      *
      * A table of a plugin the site uninstalled is skipped.
@@ -166,6 +192,9 @@ class clean extends \local_datacleaner\clean {
         $rules = [];
         foreach (self::SECRET_ROWS as $rule) {
             $rules[] = [$rule, !($keepmfa && in_array($rule[0], self::MFA_TABLES, true))];
+        }
+        foreach (self::TRACE_ROWS as $rule) {
+            $rules[] = [$rule, false];
         }
         if (!$keepprofiledata) {
             foreach (self::PROFILE_ROWS as $rule) {
@@ -211,8 +240,9 @@ class clean extends \local_datacleaner\clean {
      * selects the rows of the cleaned users, one clause per chunk, and the orphans: rows whose user no longer
      * exists. The user table itself has no orphans. The orphan clause ignores a rule's name filter (the fourth
      * element): user_preferences loses every preference of a user that no longer exists, not only the named ones.
+     * A NULL user id names no user, so its row is an orphan as well.
      *
-     * @param array $rule An entry of {@see SECRET_ROWS} or {@see PROFILE_ROWS}.
+     * @param array $rule An entry of {@see SECRET_ROWS}, {@see TRACE_ROWS} or {@see PROFILE_ROWS}.
      * @param bool $sitewide Whether the rule applies to every row.
      * @return array Lists of [$select, $params].
      */
@@ -230,7 +260,11 @@ class clean extends \local_datacleaner\clean {
         }
         if ($table !== 'user') {
             // No name filter here, on purpose: the rows of a user that no longer exists are junk, all of them.
-            $selects[] = ["NOT EXISTS (SELECT 1 FROM {user} orphanuser WHERE orphanuser.id = {{$table}}.{$usercolumn})", []];
+            $orphans = "NOT EXISTS (SELECT 1 FROM {user} orphanuser WHERE orphanuser.id = {{$table}}.{$usercolumn})";
+            if ($blank !== null) {
+                $orphans .= ' AND ' . $DB->sql_isnotempty($table, $blank, true, false);
+            }
+            $selects[] = [$orphans, []];
         }
         return $selects;
     }
@@ -240,7 +274,7 @@ class clean extends \local_datacleaner\clean {
      *
      * A column to blank selects only the rows where it is not empty yet, so a dry run counts what would change.
      *
-     * @param array $rule An entry of {@see SECRET_ROWS} or {@see PROFILE_ROWS}.
+     * @param array $rule An entry of {@see SECRET_ROWS}, {@see TRACE_ROWS} or {@see PROFILE_ROWS}.
      * @param int[] $chunk Cleaned user ids.
      * @return array [$select, $params]
      */
