@@ -539,6 +539,7 @@ final class site_secrets_messages_test extends \advanced_testcase {
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('muc_provider')]
     public function test_deleted_muc_configuration_is_not_purged_through(bool $delete): void {
+        global $CFG;
         set_config('deletemucfile', (int) $delete, 'cleaner_core');
 
         // A store outside the cache directory, as production's cache server is, holding a cached string.
@@ -559,8 +560,13 @@ final class site_secrets_messages_test extends \advanced_testcase {
         ));
         $this->assertSame(1, $files());
 
+        make_writable_directory("{$CFG->dataroot}/muc");
+        $written = "{$CFG->dataroot}/muc/written.txt";
+        file_put_contents($written, 'by production');
+
         $output = $this->run_cleaner();
 
+        $this->assertSame(!$delete, file_exists($written));
         $this->assertSame($delete ? 1 : 0, $files());
         $this->assertSame(!$delete, str_contains($output, 'production (file)'));
         $this->assertStringContainsString('default_application (file)', $output);

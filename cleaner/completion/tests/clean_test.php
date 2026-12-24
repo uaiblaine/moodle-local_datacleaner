@@ -108,6 +108,8 @@ final class clean_test extends \advanced_testcase {
      */
     public function test_activity_completes_again_by_viewing_it(): void {
         global $DB;
+        // Core answers from its completion cache for the current user only.
+        $this->setUser($this->student);
         $this->assertSame(COMPLETION_COMPLETE, $this->state('cleaned'));
         $this->assertSame(2, $DB->count_records('course_modules_viewed'));
 
