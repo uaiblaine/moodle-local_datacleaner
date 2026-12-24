@@ -304,6 +304,8 @@ final class config_test extends advanced_testcase {
      */
     public function test_site_identifier_is_not_brought_back(): void {
         global $CFG;
+        // Core builds a new identifier with the host's name, and a test run on the command line has none.
+        $_SERVER['HTTP_HOST'] = 'copy.example.com';
         set_config('names', 'siteidentifier', 'cleaner_config');
         set_config('siteidentifier', 'production.example.com');
         initialise_local_config_cache();
