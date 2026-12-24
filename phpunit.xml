@@ -50,6 +50,7 @@
         <directory suffix="_test.php">cleaner/grades/tests</directory>
         <directory suffix="_test.php">cleaner/orphaned_sitedata/tests</directory>
         <directory suffix="_test.php">cleaner/replace_urls/tests</directory>
+        <directory suffix="_test.php">cleaner/scheduled_tasks/tests</directory>
         <directory suffix="_test.php">cleaner/sitedata/tests</directory>
         <directory suffix="_test.php">cleaner/users/tests</directory>
         <exclude>tests/classes</exclude>
@@ -80,6 +81,8 @@
         <exclude>cleaner/orphaned_sitedata/tests/fixtures</exclude>
         <exclude>cleaner/replace_urls/tests/classes</exclude>
         <exclude>cleaner/replace_urls/tests/fixtures</exclude>
+        <exclude>cleaner/scheduled_tasks/tests/classes</exclude>
+        <exclude>cleaner/scheduled_tasks/tests/fixtures</exclude>
         <exclude>cleaner/sitedata/tests/classes</exclude>
         <exclude>cleaner/sitedata/tests/fixtures</exclude>
         <exclude>cleaner/users/tests/classes</exclude>
@@ -107,6 +110,7 @@
       <directory suffix="_test.php">cleaner/grades/tests</directory>
       <directory suffix="_test.php">cleaner/orphaned_sitedata/tests</directory>
       <directory suffix="_test.php">cleaner/replace_urls/tests</directory>
+      <directory suffix="_test.php">cleaner/scheduled_tasks/tests</directory>
       <directory suffix="_test.php">cleaner/sitedata/tests</directory>
       <directory suffix="_test.php">cleaner/users/tests</directory>
     </exclude>
