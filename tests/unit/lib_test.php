@@ -580,4 +580,25 @@ final class lib_test extends advanced_testcase {
         $this->assertSame([], lib::get_unsafe_reasons());
         $this->assertFalse(lib::is_production_site());
     }
+
+    /**
+     * The stored production URL is reported when it names another site, without its credentials: not when it names this
+     * site, not when config.php pins one, not when none is stored.
+     */
+    public function test_other_stored_wwwroot(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        unset_config('original_wwwroot');
+        $this->assertNull(lib::get_other_stored_wwwroot());
+
+        set_config('original_wwwroot', base64_encode('https://u:s3cr3t@old.example.com'));
+        $this->assertSame('https://old.example.com', lib::get_other_stored_wwwroot());
+
+        $CFG->config_php_settings[lib::PIN_KEY] = 'https://new.example.com';
+        $this->assertNull(lib::get_other_stored_wwwroot());
+        unset($CFG->config_php_settings[lib::PIN_KEY]);
+
+        set_config('original_wwwroot', base64_encode($CFG->wwwroot));
+        $this->assertNull(lib::get_other_stored_wwwroot());
+    }
 }

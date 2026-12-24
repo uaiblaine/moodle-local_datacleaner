@@ -24,8 +24,8 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2015122204;
-$plugin->release   = '2015122204';
+$plugin->version   = 2015122205;
+$plugin->release   = '2015122205';
 $plugin->maturity  = MATURITY_STABLE;
 $plugin->requires  = 2026100500;
 $plugin->supported = [503, 503];

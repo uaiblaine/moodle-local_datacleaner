@@ -237,4 +237,168 @@ final class config_test extends advanced_testcase {
         $this->assertSame($limit, substr_count($html, '<td>unittestcap'));
         $this->assertStringContainsString(get_string('previewmore', 'cleaner_config'), $html);
     }
+
+    /**
+     * Run the cleaner and return its console output.
+     *
+     * @param bool $dryrun Whether to run in dry run mode.
+     * @return string
+     */
+    private function run_cleaner(bool $dryrun = false): string {
+        new clean(['dryrun' => $dryrun, 'verbose' => false]);
+        ob_start();
+        try {
+            clean::execute();
+        } finally {
+            $output = ob_get_clean();
+            new clean(['dryrun' => false]);
+        }
+        return $output;
+    }
+
+    /**
+     * A deleted setting is gone for core as well, whose answers come from a shared cache filled before the wash: a plugin's
+     * and a core one, in $CFG too. A setting beside each stays, and a dry run leaves everything.
+     */
+    public function test_deleted_settings_leave_the_configuration_cache(): void {
+        global $CFG;
+        set_config('names', "%apikey%", 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        set_config('x_apikey', 'production', 'mod_y');
+        set_config('other', 'stays', 'mod_y');
+        set_config('unittestapikey', 'production');
+        $this->assertSame('production', get_config('mod_y', 'x_apikey'));
+        $this->assertSame('production', get_config('core', 'unittestapikey'));
+
+        $this->run_cleaner(true);
+        $this->assertSame('production', get_config('mod_y', 'x_apikey'));
+        $this->assertSame('production', $CFG->unittestapikey);
+
+        $this->run_cleaner();
+
+        $this->assertFalse(get_config('mod_y', 'x_apikey'));
+        $this->assertSame('stays', get_config('mod_y', 'other'));
+        $this->assertFalse(get_config('core', 'unittestapikey'));
+        $this->assertFalse(isset($CFG->unittestapikey));
+        $this->assertSame('unittestname1value', get_config('core', 'unittestname1'));
+    }
+
+    /**
+     * A setting config.php forces keeps its value in $CFG: only the row of the database went.
+     */
+    public function test_forced_setting_stays_in_cfg(): void {
+        global $CFG, $DB;
+        $CFG->config_php_settings['unittestname1'] = 'forced';
+        $CFG->unittestname1 = 'forced';
+
+        $this->run_cleaner();
+
+        $this->assertFalse($DB->record_exists('config', ['name' => 'unittestname1']));
+        $this->assertSame('forced', $CFG->unittestname1);
+        $this->assertFalse(isset($CFG->unittestname2));
+    }
+
+    /**
+     * The site identifier, the first of the default names, is not read back from the bootstrap files: a purge does not
+     * write production's again, and core makes a new one.
+     */
+    public function test_site_identifier_is_not_brought_back(): void {
+        global $CFG;
+        set_config('names', 'siteidentifier', 'cleaner_config');
+        set_config('siteidentifier', 'production.example.com');
+        initialise_local_config_cache();
+        $files = ["{$CFG->cachedir}/bootstrap.php", "{$CFG->localcachedir}/bootstrap.php"];
+        foreach ($files as $file) {
+            file_put_contents($file, "<?php\n// The identifier is production.example.com.\n");
+        }
+
+        $this->run_cleaner();
+
+        foreach ($files as $file) {
+            $this->assertFileDoesNotExist($file);
+        }
+        purge_all_caches();
+        foreach ($files as $file) {
+            $this->assertStringNotContainsString('production.example.com', @file_get_contents($file) ?: '');
+        }
+        $this->assertStringNotContainsString('production.example.com', get_site_identifier());
+    }
+
+    /**
+     * What production typed is not left in the config changes log, the standard log's copy of it or a saved admin preset:
+     * the settings the patterns name, by name or by an old value, and every secret. An ordinary change, the plugin's own
+     * trace and an unrelated event stay; a dry run counts.
+     */
+    public function test_history_of_deleted_and_secret_settings_goes(): void {
+        global $DB;
+        $this->setAdminUser();
+        $DB->delete_records('config_log');
+        $this->preventResetByRollback();
+        set_config('enabled_stores', 'logstore_standard', 'tool_log');
+        set_config('buffersize', 0, 'logstore_standard');
+        get_log_manager(true);
+
+        $gone = [
+            ['unittestname2', null, 'Hunter2', null],
+            ['somesetting', 'unittestvalsA', 'x', 'mod_y'],
+            ['recaptchaprivatekey', 'Hunter2-old', 'Hunter2-new', null],
+            ['plainname', 'https://u:Hunter2@db.example.com', 'x', 'mod_y'],
+        ];
+        $stays = [
+            ['enablebadges', '0', '1', null],
+            ['unittestname3', null, 'trace of the wash', 'local_datacleaner'],
+        ];
+        foreach (array_merge($gone, $stays) as $change) {
+            add_to_config_log(...$change);
+        }
+        \core\event\course_viewed::create(['context' => \context_course::instance(SITEID)])->trigger();
+        // Core's own presets are there from the install.
+        $DB->delete_records('adminpresets_it_a');
+        $DB->delete_records('adminpresets_it');
+        $presetid = $DB->insert_record('adminpresets', (object) [
+            'userid' => 2, 'name' => 'x', 'site' => 'x', 'moodleversion' => 'x', 'moodlerelease' => 'x', 'timecreated' => 1,
+        ]);
+        foreach ([['none', 'recaptchaprivatekey', 'Hunter2'], ['none', 'enablebadges', '1']] as [$plugin, $name, $value]) {
+            $itemid = $DB->insert_record('adminpresets_it', (object) [
+                'adminpresetid' => $presetid, 'plugin' => $plugin, 'name' => $name, 'value' => $value,
+            ]);
+            $DB->insert_record('adminpresets_it_a', (object) ['itemid' => $itemid, 'name' => "{$name}_adv", 'value' => '1']);
+        }
+        $created = ['eventname' => '\core\event\config_log_created'];
+        $this->assertSame(6, $DB->count_records('logstore_standard_log', $created));
+
+        $output = $this->run_cleaner(true);
+        $this->assertStringContainsString('Would delete 4 records from the config_log table.', $output);
+        $this->assertStringContainsString('Would delete 1 records from the adminpresets_it table.', $output);
+        $this->assertSame(6, $DB->count_records('config_log'));
+
+        $this->run_cleaner();
+
+        $this->assertEqualsCanonicalizing(array_column($stays, 0), $DB->get_fieldset_select('config_log', 'name', ''));
+        $this->assertSame(['enablebadges'], $DB->get_fieldset_select('adminpresets_it', 'name', ''));
+        $this->assertSame(['enablebadges_adv'], $DB->get_fieldset_select('adminpresets_it_a', 'name', ''));
+        $this->assertSame(2, $DB->count_records('logstore_standard_log', $created));
+        $this->assertTrue($DB->record_exists('logstore_standard_log', ['eventname' => '\core\event\course_viewed']));
+        $this->assertSame([], array_filter(
+            $DB->get_fieldset_select('logstore_standard_log', 'other', ''),
+            fn($other) => str_contains((string) $other, 'Hunter2')
+        ));
+    }
+
+    /**
+     * With no pattern at all the secrets of the history go all the same; the settings stay.
+     */
+    public function test_history_is_cleaned_without_patterns(): void {
+        global $DB;
+        set_config('names', '', 'cleaner_config');
+        set_config('vals', '', 'cleaner_config');
+        // The install logged every setting with its empty default, which holds nothing to remove.
+        $DB->delete_records('config_log');
+        add_to_config_log('recaptchaprivatekey', null, 'Hunter2', null);
+
+        $this->run_cleaner();
+
+        $this->assertFalse($DB->record_exists('config_log', ['name' => 'recaptchaprivatekey']));
+        $this->assertSame('unittestname1value', get_config('core', 'unittestname1'));
+    }
 }

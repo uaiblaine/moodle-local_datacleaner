@@ -93,6 +93,10 @@ What an administrator needs to know before installing it:
   but never disarm it from the web. A copy whose stored URL is its own is corrected by pinning the URL in
   `config.php`.
 
+  **A production site that changed its address.** The stored URL still names the old one, so safeguard 2 no longer
+  recognises the site and only the `config.php` flag stops a wash there. The management page names the recorded site
+  whenever it is not this one: on a copy that is right, on production save the new address as the Production site URL.
+
   **`--force`** (of `cli/clean.php` and of the environment matrix script) skips only safeguards 1 and 2
   for the URL stored in the database. A pinned URL, the `local_envbar` URL and the `config.php` flag are
   always checked, so `--force` cannot wash a production site whose `config.php` does not set the flag.
@@ -110,6 +114,9 @@ What an administrator needs to know before installing it:
   until it expires, a week after it was taken; to clear it at once, empty the `owner` and `expires` columns
   of the `lock_db` row whose `resourcekey` is `local_datacleaner_wash` (the database lock factory; with
   another factory, clear the resource `local_datacleaner_wash` the way that factory does).
+
+  **A real wash ends with a purge of every cache**, also when a cleaner fails: cleaners and custom SQL change rows Moodle
+  keeps cached.
 
   **Secrets are masked** where the plugin shows or logs a setting, by one rule shared by the config
   cleaner's preview and the environment matrix: a password setting of the admin tree, a name in core's
@@ -129,15 +136,17 @@ What an administrator needs to know before installing it:
   another wash holding the lock writes nothing (no log line, config log row or `lastwash`). Never set the
   `config.php` flags on a production site or on a stack shared with others.
 - **Personal data.** The plugin stores none (it declares a null privacy provider). It deletes and
-  scrambles personal data (users, grades, logs, completion, e-mail addresses, files, messages, profile
-  fields) and removes credentials (web service tokens, MFA secrets, password hashes, OAuth 2 tokens and
+  scrambles personal data (users, grades, logs, completion, e-mail addresses, files and their authors, messages, SMS,
+  IP addresses, profile fields) and removes credentials (web service tokens, MFA secrets, password hashes, OAuth 2 tokens and
   client secrets) on the copy it washes.
 - **Several web nodes.** The `config.php` flag is per node: set it only on the nodes of the washed
   environment, and run the CLI on one node. The wash also deletes and replaces files under `$CFG->dataroot`
   (orphaned, cached, temporary and backup files, placeholder files and the MUC configuration file), so
   on a shared dataroot it affects every node, and the shared dataroot must belong to the copy, not to
   production. The orphan scan deletes the files it finds that are absent from the copy's `{files}` table,
-  so the copy's `filedir` must never be shared with production.
+  so the copy's `filedir` must never be shared with production. Leave `muc/config.php` out when copying the dataroot, or
+  replace it before the copy's first request: it names production's cache servers, and every Moodle process, the wash
+  included, opens them as soon as it starts, before any cleaner can delete the file.
 
 ## How it works
 
@@ -249,10 +258,12 @@ Enable the sub-plugin options to clean the corresponding data area.
 
 Enable this sub-plugin to clean core configuration settings. It also removes the site's OAuth 2 access
 tokens and blanks the system account refresh tokens and the OAuth 2 issuers' client secrets (reconnect the
-OAuth 2 services on the copy), disables the AI providers, SMS gateways and payment gateways and empties their
+OAuth 2 services on the copy), deletes the site's registration with the sites directory (its token would let the copy
+report in production's name) and the LTI access tokens, empties the passwords, secrets and WebDAV logins of the repository
+and portfolio instances and the users' portfolio tokens, disables the AI providers, SMS gateways and payment gateways and empties their
 configuration, empties the LTI shared secrets and consumer keys (tool types, activities, tool proxies,
 enrol_lti tools, consumers and the LTI 1.1 secret kept per enrolled user) and deletes every user's login lockout
-secret (re-enter those keys on the copy), replaces the LTI 1.3 signing keys of the External tool activity and of
+secret, pending backpack connection and Flickr token (re-enter those keys on the copy), replaces the LTI 1.3 signing keys of the External tool activity and of
 Publish as LTI tool (`privatekey`/`kid` of `mod_lti`, `lti_13_privatekey`/`lti_13_kid` of `enrol_lti`) with new ones,
 so partners that trust production's public key reject what the copy signs, and, unless "Keep messages and
 notifications" is on, empties messages,
@@ -264,6 +275,11 @@ purges all caches so no web node keeps the old key files (the other nodes empty 
 use it). Otherwise anyone holding the copy's database could sign tokens production accepts. Core makes new
 keys on first use; the clients and their redirect URIs stay, but without a secret: an administrator of the copy
 issues each client a new one. A dry run prints row counts per table, never values, and purges nothing.
+
+With "Delete muc file" on (the default) the cache configuration is deleted first, so the purges of the wash go through
+Moodle's default stores and not through production's cache servers; the output names the stores. A copy with cache servers
+of its own in that file must have them configured again, and emptied, after the wash, or keep the file by unticking the
+setting.
 
 #### Cron cleaner:
 
@@ -278,6 +294,12 @@ Enable this sub-plugin to clean duties relating to cron and scheduled tasks:
 
 Enable this sub-plugin to clean configuration settings. This has its own Settings page.
 
+What production once typed is also in the config changes log, in clear unless the setting is a password one. The cleaner
+deletes the changes whose name or value the patterns match, the changes of every setting that holds a secret (by the rule
+under "Secrets are masked"), the standard log's copy of them and the same items of the presets saved by Site admin
+presets. Other log stores are not reached. A preset applied on production cannot be rolled back on the copy for those
+settings.
+
 #### Remove standard logs:
 
 Enable to truncate the standard log table.
@@ -288,13 +310,18 @@ This will remove users who have not logged in for a specific number of days. Thi
 
 Removing users and removing courses delete the user and course rows only; the rows that depend on them go
 through references the wash guesses from the field names of every `install.xml` (a `userid` field references
-`user.id`, and so on, down to the dependents of dependents). Each guess is checked against the data first: a
+`user.id`, and so on, down to the dependents of dependents). A field `install.xml` declares as a key to another table is
+never one, and neither are the core fields that only share a name (a quiz slot's page number, a lesson's feedback switch);
+a plugin outside core that keeps a number under the name of a table, with no key declared, can still be mistaken. The text
+users wrote that sits behind another field name is followed from a list: assignment submissions and feedback, workshop
+submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki pages, grades, SCORM and
+H5P results. The summary of each quiz answer (`question_attempts.responsesummary`) stays, without its attempt. Each guess is checked against the data first: a
 field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
 "Mismatch threshold" setting). On PostgreSQL the accepted references become `ON DELETE CASCADE` foreign keys for
 the length of the wash, dropped again when it ends. On MySQL, MariaDB and any other database the schema is not
 changed: after each of these two cleaners, the wash deletes the rows the references leave without their user,
 course or parent row, and prints the count per table. On every database a row whose reference field is empty
-(NULL) stays, and so do the rows of a field that was not taken for a reference.
+(NULL or 0) stays, and so do the rows of a field that was not taken for a reference.
 
 #### Remove courses:
 
@@ -306,12 +333,18 @@ Enable this sub-plugin to anonymise user data. This has its own Settings page.
 
 For every user, site administrators and the users kept by name included, it always removes web service
 and REST tokens, private keys, mobile devices, password history and reset requests, linked OAuth 2 logins,
-OAuth 2 and backpack tokens, and blanks the confirmation secret; none of them is needed to sign in on the
+OAuth 2 and backpack tokens, backpack logins (the address and password typed for the provider, the site's own login
+included, with the collections imported through them), and blanks the confirmation secret; none of them is needed to sign in on the
 copy. MFA factors and secrets go for every user too, unless "Keep MFA factors of kept users" is on: on a copy
 that enforces MFA, either tick it or turn `tool_mfa` off for that environment through the matrix, or the kept
 administrators cannot sign in. Rows of users already deleted (on MySQL and MariaDB the users removal leaves
 them) go as well. Unless "Keep profile data of cleaned users" is on, it also removes the cleaned users' custom
-profile field values, profile picture description and pending email change. Scrambled accounts never receive a kept user's alternate names,
+profile field values, profile picture description, pending email change and notification address.
+
+What names a cleaned user beside the user id goes whatever that setting says: the author of the files (also of a file that
+names no user, which a restore can leave), the SMS messages sent to them, their rows in the logs of old Moodle versions
+(`log`, `mnet_log`) and their IP address in the standard log. The names of the files and the details of the events stay,
+and an event can hold a username: enable "Remove standard logs" to remove them. Scrambled accounts never receive a kept user's alternate names,
 department, institution, address or city. A dry run prints row counts per table, never values.
 
 #### Clean grades:
@@ -320,7 +353,9 @@ Enable to delete grade history or replace with fake data. This has its own Setti
 
 #### Replace URLs:
 
-Enable to replace all occurrences of the production URL with another URL. This has its own Settings page.
+Enable to replace all occurrences of the production URL with another URL. This has its own Settings page. The post-wash
+task runs it again, and any number of runs gives the same text, also when the copy's URL begins with production's
+(`https://moodle.example.com.test.local`). The cleaner's own two URLs are never replaced.
 
 #### Cleanup sitedata:
 
@@ -330,7 +365,8 @@ Clean orphaned files or replace with a generic file for the specific file type.
 
 When a suffix has been configured in the settings, this will append that value to all emails (`.invalid`
 when the setting is missing). There is also a regular expression field that will ignore users when appending
-the suffix; it is checked against the database when saved. A setting left empty never unsets core's own.
+the suffix; it is checked against the database when saved. The address a user chose for notifications gets the suffix by
+the same rules, since Moodle mails it instead of the account's when "Notification email override" is on. A setting left empty never unsets core's own.
 
 Also this will allow you to configure following Moodle settings:
  - noemailever

@@ -445,4 +445,28 @@ final class wash_door_test extends advanced_testcase {
             $this->assertStringNotContainsString('://admin', $text);
         }
     }
+
+    /**
+     * A real wash ends with every cache purged, also when a cleaner throws, since cleaners and custom SQL change rows core
+     * has cached; a dry run purges nothing.
+     */
+    public function test_a_real_wash_ends_with_the_caches_purged(): void {
+        $this->make_safe_copy();
+        $cache = \cache::make('local_datacleaner', 'schema');
+        $cache->set('schema', 'cached before the wash');
+        $this->wash(['dryrun' => true]);
+        $this->assertSame('cached before the wash', $cache->get('schema'));
+
+        $this->wash([]);
+        $this->assertFalse($cache->get('schema'));
+
+        $cache->set('schema', 'cached before the wash');
+        probe::$throw = true;
+        try {
+            $this->wash([]);
+            $this->fail('The probe did not throw.');
+        } catch (\RuntimeException $e) {
+            $this->assertFalse($cache->get('schema'));
+        }
+    }
 }

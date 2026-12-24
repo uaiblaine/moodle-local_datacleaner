@@ -246,4 +246,58 @@ final class replace_urls_test extends advanced_testcase {
         $this->assertStringNotContainsString('<a', $html);
         $this->assertStringContainsString('click', strip_tags(html_entity_decode($html)));
     }
+
+    /**
+     * A copy whose address begins with production's gives the same text after every run: in a text column, a char column
+     * and an HTML block, for an address of production and for one a first run already changed. With the config tables in
+     * scope the cleaner's own two addresses stay, so the second run still looks for production's.
+     */
+    public function test_new_address_holding_the_old_one_is_replaced_once(): void {
+        global $DB;
+        $old = 'https://moodle.example.com';
+        $new = 'https://moodle.example.com:8443';
+        set_config('origsiteurl', $old, 'cleaner_replace_urls');
+        set_config('newsiteurl', $new, 'cleaner_replace_urls');
+        set_config('cleanconfig', 1, 'cleaner_replace_urls');
+        set_config('cleanwysiwyg', 0, 'cleaner_replace_urls');
+        set_config('skiptables', 'files', 'cleaner_replace_urls');
+        set_config('anothersetting', "{$old}/x", 'local_datacleaner');
+        $DB->update_record('course', (object) [
+            'id' => $this->course->id, 'fullname' => "{$old}/a", 'summary' => "{$old}/a and {$new}/b",
+        ]);
+        $config = base64_encode(serialize((object) ['title' => 'x', 'text' => "{$old}/a", 'format' => FORMAT_HTML]));
+        $block = $this->getDataGenerator()->create_block('html', ['configdata' => $config]);
+
+        foreach (['first run', 'second run'] as $run) {
+            $configcleaner = new clean(['dryrun' => false, 'verbose' => false]);
+            $configcleaner::execute();
+
+            $course = $DB->get_record('course', ['id' => $this->course->id], '*', MUST_EXIST);
+            $this->assertSame("{$new}/a", $course->fullname, $run);
+            $this->assertSame("{$new}/a and {$new}/b", $course->summary, $run);
+            $data = unserialize_object(base64_decode($DB->get_field('block_instances', 'configdata', ['id' => $block->id])));
+            $this->assertSame("{$new}/a", $data->text, $run);
+            $setting = fn(string $plugin, string $name) => $DB->get_field(
+                'config_plugins',
+                'value',
+                ['plugin' => $plugin, 'name' => $name]
+            );
+            $this->assertSame("{$new}/x", $setting('local_datacleaner', 'anothersetting'), $run);
+            $this->assertSame($old, $setting('cleaner_replace_urls', 'origsiteurl'), $run);
+            $this->assertSame($new, $setting('cleaner_replace_urls', 'newsiteurl'), $run);
+        }
+    }
+
+    /**
+     * The new address is turned back first only when it holds the old one; two equal addresses need no such step.
+     */
+    public function test_replacements(): void {
+        $this->assertSame([['https://a', 'https://b']], clean::get_replacements('https://a', 'https://b'));
+        $this->assertSame([['https://a.b', 'https://a']], clean::get_replacements('https://a.b', 'https://a'));
+        $this->assertSame([['https://a', 'https://a']], clean::get_replacements('https://a', 'https://a'));
+        $this->assertSame(
+            [['https://a.test', 'https://a'], ['https://a', 'https://a.test']],
+            clean::get_replacements('https://a', 'https://a.test')
+        );
+    }
 }

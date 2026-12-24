@@ -33,11 +33,12 @@ $string['keepkeptusersmfa_desc'] = 'Whether the wash leaves the multi-factor aut
 
 Applies only when the MFA tool is installed.';
 $string['keepprofiledata'] = 'Keep profile data of cleaned users';
-$string['keepprofiledata_desc'] = 'Whether the wash leaves the custom profile field values, the profile picture descriptions and the pending email address changes of the users it cleans as production had them.
+$string['keepprofiledata_desc'] = 'Whether the wash leaves the custom profile field values, the profile picture descriptions, the pending email address changes and the notification and backpack email addresses of the users it cleans as production had them.
 
 * Unticked (the default): those values are removed from every cleaned user.
 * Ticked: they stay; names, addresses and the other scrambled fields are cleaned all the same.
-* Either way, the web service and REST tokens, private keys, mobile devices, password history, password reset requests, linked OAuth 2 logins and OAuth 2 refresh tokens of every user are removed, and so are the MFA factors (see "Keep MFA factors of kept users").
+* Either way, the web service and REST tokens, private keys, mobile devices, password history, password reset requests, linked OAuth 2 logins, OAuth 2 refresh tokens and backpack connections of every user are removed, and so are the MFA factors (see "Keep MFA factors of kept users").
+* Either way, the cleaned users lose their name as author of the files they uploaded, the SMS messages sent to them, their rows in the logs of old Moodle versions and their IP address in the standard log.
 
 **Example**: leave it unticked for a copy handed to developers or a vendor; tick it for an internal copy where testers check a report built on a custom profile field.
 

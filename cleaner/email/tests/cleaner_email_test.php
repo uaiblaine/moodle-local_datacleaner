@@ -252,4 +252,81 @@ final class cleaner_email_test extends advanced_testcase {
         $this->assertSame('@example\\.com$', get_config('cleaner_email', 'emailsuffixignore'));
         $this->assertSame('', $setting->write_setting(''));
     }
+
+    /**
+     * A user who chose another address for notifications gets no mail of the copy there either: core uses that address
+     * when overriding it is allowed. The address of another preference is left alone.
+     */
+    public function test_notification_address_gets_the_suffix(): void {
+        global $DB;
+        set_config('messagingallowemailoverride', 1);
+        $this->config->emailsuffix = '.invalid';
+        $user = $this->getDataGenerator()->create_user(['email' => 'ana@uni.example.com']);
+        set_user_preference('message_processor_email_email', 'ana@home.example.com', $user->id);
+        set_user_preference('another_address', 'ana@home.example.com', $user->id);
+        $empty = $this->getDataGenerator()->create_user();
+        set_user_preference('message_processor_email_email', '', $empty->id);
+
+        clean::execute_appendsuffix($this->config, false, true);
+        $address = fn(string $name, int $userid) => (string) $DB->get_field(
+            'user_preferences',
+            'value',
+            ['userid' => $userid, 'name' => $name],
+            MUST_EXIST
+        );
+        $this->assertSame('ana@home.example.com', $address('message_processor_email_email', $user->id));
+
+        // Twice: the second run finds the suffix there.
+        clean::execute_appendsuffix($this->config, false, false);
+        clean::execute_appendsuffix($this->config, false, false);
+
+        $this->assertSame('ana@home.example.com.invalid', $address('message_processor_email_email', $user->id));
+        $this->assertSame('ana@home.example.com', $address('another_address', $user->id));
+        $this->assertSame('', $address('message_processor_email_email', $empty->id));
+
+        // Through core: it still picks the address the user chose, and refuses to mail an .invalid one.
+        $this->preventResetByRollback();
+        $sink = $this->redirectEmails();
+        $message = new \core\message\message();
+        $message->component = 'moodle';
+        $message->name = 'instantmessage';
+        $message->userfrom = \core_user::get_noreply_user();
+        $message->userto = $DB->get_record('user', ['id' => $user->id]);
+        $message->subject = 'x';
+        $message->fullmessage = 'x';
+        $message->fullmessageformat = FORMAT_PLAIN;
+        $message->fullmessagehtml = '';
+        $message->smallmessage = 'x';
+        $message->notification = 1;
+        set_user_preference('message_provider_moodle_instantmessage_enabled', 'email', $user->id);
+        message_send($message);
+        $this->assertSame([], array_map(fn($mail) => $mail->to, $sink->get_messages()));
+        $this->assertStringContainsString('(ana@home.example.com.invalid) is invalid', $this->getDebuggingMessages()[0]->message);
+        $this->resetDebugging();
+    }
+
+    /**
+     * The ignore pattern is asked of the address it would change: a notification address it matches stays while the
+     * account's gets the suffix, and the other way round.
+     */
+    public function test_ignore_pattern_reads_the_notification_address(): void {
+        global $DB;
+        $this->config->emailsuffixignore = '@staff\.example\.com$';
+        $first = $this->getDataGenerator()->create_user(['email' => 'a@uni.example.com']);
+        set_user_preference('message_processor_email_email', 'a@staff.example.com', $first->id);
+        $second = $this->getDataGenerator()->create_user(['email' => 'b@staff.example.com']);
+        set_user_preference('message_processor_email_email', 'b@uni.example.com', $second->id);
+
+        clean::execute_appendsuffix($this->config, false, false);
+
+        $preference = fn(int $userid) => $DB->get_field(
+            'user_preferences',
+            'value',
+            ['userid' => $userid, 'name' => 'message_processor_email_email']
+        );
+        $this->assertSame('a@uni.example.com.test', $DB->get_field('user', 'email', ['id' => $first->id]));
+        $this->assertSame('a@staff.example.com', $preference($first->id));
+        $this->assertSame('b@staff.example.com', $DB->get_field('user', 'email', ['id' => $second->id]));
+        $this->assertSame('b@uni.example.com.test', $preference($second->id));
+    }
 }

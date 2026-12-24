@@ -248,6 +248,23 @@ class lib {
     }
 
     /**
+     * The production URL stored in the database when it names another site than this one and no pin replaces it.
+     *
+     * So it is on every copy. On a production site that changed its address it means the stored URL no longer
+     * recognises the site, and nothing but the config.php flag stops a wash there: the management page shows it.
+     *
+     * @return string|null The URL without credentials, null when none is stored, it names this site or config.php pins one.
+     */
+    public static function get_other_stored_wwwroot(): ?string {
+        global $CFG;
+        $stored = self::get_stored_original_wwwroot();
+        if ($stored === null || self::is_original_wwwroot_pinned() || self::same_site($CFG->wwwroot, $stored)) {
+            return null;
+        }
+        return self::redact_url($stored);
+    }
+
+    /**
      * The production URL local_envbar holds, when it is installed.
      *
      * @return string|null

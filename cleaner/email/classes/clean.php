@@ -21,7 +21,8 @@ use stdClass;
 /**
  * Keeps the washed site from mailing real people.
  *
- * Copies the cleaner's noemailever and divert settings into core and appends a suffix to user email addresses.
+ * Copies the cleaner's noemailever and divert settings into core and appends a suffix to user email addresses, the
+ * account's and the one a user chose for notifications.
  *
  * @package    cleaner_email
  * @copyright  2017 Nicholas Hoobin <nicholashoobin@catalyst-au.net>
@@ -87,7 +88,8 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Append the configured suffix to user email addresses that do not already end with it.
+     * Append the configured suffix to user email addresses that do not already end with it: the account's, and the
+     * notification address of the user's preferences, which core mails instead when messagingallowemailoverride is on.
      *
      * Addresses matching the emailsuffixignore regular expression (written without delimiters) keep their value.
      * With no saved suffix the setting's default, .invalid, applies: only a suffix saved empty appends nothing.
@@ -108,14 +110,53 @@ class clean extends \local_datacleaner\clean {
             return false;
         }
 
+        self::append_suffix('user', 'email', '', $suffix, $emailsuffixignore, $verbose, $dryrun);
+        self::append_suffix(
+            'user_preferences',
+            'value',
+            "name = 'message_processor_email_email' AND " . $DB->sql_isnotempty('user_preferences', 'value', false, true),
+            $suffix,
+            $emailsuffixignore,
+            $verbose,
+            $dryrun
+        );
+
+        return true;
+    }
+
+    /**
+     * Append the suffix to one column of addresses.
+     *
+     * @param string $table The table.
+     * @param string $column The column holding an address.
+     * @param string $where The rows of the table that hold one, '' for every row.
+     * @param string $suffix The suffix.
+     * @param string $emailsuffixignore The regular expression of the addresses to leave alone, '' for none.
+     * @param bool $verbose Whether to print the statement.
+     * @param bool $dryrun Whether to leave the table as it is.
+     */
+    private static function append_suffix(
+        string $table,
+        string $column,
+        string $where,
+        string $suffix,
+        string $emailsuffixignore,
+        bool $verbose,
+        bool $dryrun
+    ): void {
+        global $DB;
+
         // An address already ending with the suffix, compared as a literal (a dot or a % in the suffix is
         // not a pattern), keeps its value; one that only contains it elsewhere gets the suffix.
-        $query  = "UPDATE {user} SET email = " . $DB->sql_concat_join("''", ['email', ':suffix']);
-        $query .= " WHERE " . $DB->sql_like('email', ':suffixmatch', false, false, true);
+        $query  = "UPDATE {{$table}} SET {$column} = " . $DB->sql_concat_join("''", [$column, ':suffix']);
+        $query .= " WHERE " . $DB->sql_like($column, ':suffixmatch', false, false, true);
+        if ($where !== '') {
+            $query .= " AND {$where}";
+        }
         $params = ['suffix' => $suffix, 'suffixmatch' => '%' . $DB->sql_like_escape($suffix)];
 
         if (!empty($emailsuffixignore)) {
-            $query .= " AND email " . $DB->sql_regex(false) . " :suffixignore";
+            $query .= " AND {$column} " . $DB->sql_regex(false) . " :suffixignore";
             $params['suffixignore'] = $emailsuffixignore;
         }
 
@@ -126,7 +167,5 @@ class clean extends \local_datacleaner\clean {
         if (!$dryrun) {
             $DB->execute($query, $params);
         }
-
-        return true;
     }
 }

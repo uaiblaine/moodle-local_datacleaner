@@ -61,6 +61,7 @@ $string['original_wwwroot_desc'] = 'O endereço do site de produção, o único 
 
 **Exemplo**: https://moodle.example.edu';
 $string['original_wwwroot_pinned'] = 'O config.php define este endereço ($CFG->local_datacleaner_original_wwwroot), então ele não pode ser alterado aqui.';
+$string['otherproduction'] = 'O site de produção gravado é {$a}, diferente deste site. Em uma cópia, é assim que deve ser: não altere nada. Em um site de produção que mudou de endereço, grave o novo endereço em "URL do site de produção" nas configurações gerais: até lá, a verificação do endereço não protege este site.';
 $string['pluginname'] = 'Limpador de dados';
 $string['postwashcompleted'] = 'Tarefa de pós-lavagem concluída.';
 $string['postwashrunning'] = 'Executando a tarefa de pós-lavagem...';
