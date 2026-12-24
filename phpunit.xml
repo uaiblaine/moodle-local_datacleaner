@@ -44,11 +44,13 @@
         <directory suffix="_test.php">cleaner/courses/tests</directory>
         <directory suffix="_test.php">cleaner/cron/tests</directory>
         <directory suffix="_test.php">cleaner/custom_sql_post/tests</directory>
+        <directory suffix="_test.php">cleaner/delete_users/tests</directory>
         <directory suffix="_test.php">cleaner/email/tests</directory>
         <directory suffix="_test.php">cleaner/environment_matrix/tests</directory>
         <directory suffix="_test.php">cleaner/grades/tests</directory>
         <directory suffix="_test.php">cleaner/orphaned_sitedata/tests</directory>
         <directory suffix="_test.php">cleaner/replace_urls/tests</directory>
+        <directory suffix="_test.php">cleaner/scheduled_tasks/tests</directory>
         <directory suffix="_test.php">cleaner/sitedata/tests</directory>
         <directory suffix="_test.php">cleaner/users/tests</directory>
         <exclude>tests/classes</exclude>
@@ -67,6 +69,8 @@
         <exclude>cleaner/cron/tests/fixtures</exclude>
         <exclude>cleaner/custom_sql_post/tests/classes</exclude>
         <exclude>cleaner/custom_sql_post/tests/fixtures</exclude>
+        <exclude>cleaner/delete_users/tests/classes</exclude>
+        <exclude>cleaner/delete_users/tests/fixtures</exclude>
         <exclude>cleaner/email/tests/classes</exclude>
         <exclude>cleaner/email/tests/fixtures</exclude>
         <exclude>cleaner/environment_matrix/tests/classes</exclude>
@@ -77,6 +81,8 @@
         <exclude>cleaner/orphaned_sitedata/tests/fixtures</exclude>
         <exclude>cleaner/replace_urls/tests/classes</exclude>
         <exclude>cleaner/replace_urls/tests/fixtures</exclude>
+        <exclude>cleaner/scheduled_tasks/tests/classes</exclude>
+        <exclude>cleaner/scheduled_tasks/tests/fixtures</exclude>
         <exclude>cleaner/sitedata/tests/classes</exclude>
         <exclude>cleaner/sitedata/tests/fixtures</exclude>
         <exclude>cleaner/users/tests/classes</exclude>
@@ -98,11 +104,13 @@
       <directory suffix="_test.php">cleaner/courses/tests</directory>
       <directory suffix="_test.php">cleaner/cron/tests</directory>
       <directory suffix="_test.php">cleaner/custom_sql_post/tests</directory>
+      <directory suffix="_test.php">cleaner/delete_users/tests</directory>
       <directory suffix="_test.php">cleaner/email/tests</directory>
       <directory suffix="_test.php">cleaner/environment_matrix/tests</directory>
       <directory suffix="_test.php">cleaner/grades/tests</directory>
       <directory suffix="_test.php">cleaner/orphaned_sitedata/tests</directory>
       <directory suffix="_test.php">cleaner/replace_urls/tests</directory>
+      <directory suffix="_test.php">cleaner/scheduled_tasks/tests</directory>
       <directory suffix="_test.php">cleaner/sitedata/tests</directory>
       <directory suffix="_test.php">cleaner/users/tests</directory>
     </exclude>

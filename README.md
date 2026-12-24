@@ -313,9 +313,42 @@ through references the wash guesses from the field names of every `install.xml` 
 `user.id`, and so on, down to the dependents of dependents). A field `install.xml` declares as a key to another table is
 never one, and neither are the core fields that only share a name (a quiz slot's page number, a lesson's feedback switch);
 a plugin outside core that keeps a number under the name of a table, with no key declared, can still be mistaken. The text
-users wrote that sits behind another field name is followed from a list: assignment submissions and feedback, workshop
-submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki pages, grades, SCORM and
-H5P results. The summary of each quiz answer (`question_attempts.responsesummary`) stays, without its attempt. Each guess is checked against the data first: a
+users wrote that sits behind another field name is followed from a list: assignment submissions and feedback, database
+entries, feedback answers, individual wikis, grades, SCORM and H5P results; for a removed course, the workshop submissions
+and assessments too. That list is
+known and not guessed, so the check below does not apply to it; the user of an assignment submission, a wiki, a
+feedback answer and a quiz, assignment or lesson override (with the reason a teacher wrote) is in
+it too, because core stores none for a team, a collaborative wiki, a guest or a group's override, and enough of those would
+fail the check. The calendar events and feeds of a course are in it as well: a personal one has no course.
+
+Some user fields only name who made a row that belongs to a course, to the site or to somebody else, and are never followed:
+the creator of a calendar event, a calendar feed, a scale, a tag, an admin preset or an event monitor rule, whoever acted
+on an attempt at a question, the author of a forum discussion or post, whoever gave a rating, whoever edited a wiki page, the
+author and the reviewers of a workshop submission, whoever uploaded a file and whoever added an RSS feed.
+Those rows stay when that person goes. "Remove users" itself deletes, on every run, what is in them of a user who is gone:
+
+- the calendar events and feeds that belong to nobody else (the personal ones, and the dates of the user's own overrides and
+  extensions);
+- the steps of the user's attempts at questions, the answers with every mark and comment on them. The marks and comments a
+  removed teacher gave to a student who is kept stay. The summary of each answer (`question_attempts.responsesummary`)
+  stays, without its attempt;
+- the text, the attachments, the tags and the received ratings of the user's forum posts, and the title of the discussions
+  the user started. The empty posts stay as removed ones, with the replies of the users who are kept (a reply keeps its own
+  subject, which may repeat the title). The ratings a removed user gave to others stay;
+- the title, the text and the files of the user's workshop submissions, with what reviewers and teachers wrote about them.
+  The empty submissions stay with their grades, because the grade of a reviewer who is kept comes from them. The reviews a
+  removed user gave to others stay with whoever received them, and so do the example submissions a removed teacher wrote;
+- the files of the user's assignment submissions, individual wikis and attempts at questions, and every file of the account
+  itself. Any other file stays, as course material does whoever uploaded it: that includes what the user attached to
+  database entries, glossary entries, lesson essays and blog posts, although no page serves it once its entry is gone;
+- the RSS feeds that no block shows any more, but the shared ones, which others may pick. A feed on a block of a course, or on
+  the dashboard of somebody who is kept, stays whether it was shared or not.
+
+The text of a page in a collaborative wiki stays whoever wrote it, as in a data deletion of Moodle; a user's individual wiki
+goes whole. The guest account becomes the author of the forum posts, discussions, wiki versions and workshop submissions and
+reviews that stay: Moodle does not show them without an existing one.
+
+Each guess is checked against the data first: a
 field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
 "Mismatch threshold" setting), and the rows of an accepted one that name a row already gone are deleted. On PostgreSQL
 the accepted references become `ON DELETE CASCADE` foreign keys for the length of the wash, dropped again when it ends.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [2026122400] - Unreleased (fork 2026010130+uai.9)
+## [2026122401] - Unreleased (fork 2026010130+uai.9)
 
 **Upgrade:** a wash removes more than before. On the copy, connect the backpacks, the WebDAV, Equella and portfolio
 instances again and register the site again if the copy needs them. A copy with cache servers of its own in
@@ -31,8 +31,43 @@ no longer reach the servers of a file it deletes.
   key to another table is no reference, and core's undeclared ones (`quiz_slots.page`, `lesson.feedback`, `forum.scale`
   and eight more) are listed.
 - Removing users or courses also removes the text behind a field not named after its table: online text, assignment
-  feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki
-  pages, grades, SCORM and H5P results.
+  feedback, a removed course's workshop submissions and assessments, database entries, quiz answers, feedback answers, the forum posts of a
+  removed course, individual wikis, grades, SCORM and H5P results.
+- Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
+  rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
+  such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
+- Their quiz, assignment and lesson overrides, with the reason a teacher wrote, go too where some overrides are a group's:
+  one such row in a small table kept them all.
+- Their attempts at quiz questions go whole, with the marks and comments of teachers who are kept. Removing a teacher no
+  longer deletes the marks and comments that teacher gave to students who are kept: those essays showed as not yet marked.
+- Removing a teacher no longer deletes the calendar feeds that teacher added to a course, a group, a category or the site.
+  The calendar failed for everybody who saw an event of such a feed. A removed user's personal feeds still go.
+- Nor does it delete the scales that user made, with the grade items and grades that use them, the tags, the admin presets
+  and the event monitor rules, on a site where the check of the guess accepted the field.
+- Removing whoever started a forum discussion no longer deletes the replies of the users who are kept, nor the ratings a
+  removed teacher gave to their posts. The removed user's posts stay empty, marked as removed, without their attachments,
+  tags and ratings, and the discussions the user started lose their title.
+- Removing a course or a user no longer deletes ratings of the courses that are kept because their maximum points equal the
+  id of a deleted scale, or of none.
+- Removing the last person who edited a page of a collaborative wiki no longer deletes the page with every version of it. A
+  removed user's individual wiki still goes whole.
+- Removing a user no longer deletes the reviews that user gave in a workshop, the grades of the reviewers who are kept nor
+  the examples a removed teacher wrote. The removed user's submissions stay empty, without their files and what was written
+  about them, and the guest account becomes their author.
+- Removing a teacher no longer deletes the files that teacher uploaded to the courses that are kept, on a site where the
+  check of the guess accepted the field. The files of a removed user's assignment submissions, individual wikis and question
+  attempts go with them.
+- Nor does it delete the RSS feeds that teacher put on a block of a course that is kept, or shared for others to pick. The
+  user's other feeds go.
+- "Remove users" no longer stops with a database error on a site where the quiz, the forum or the wiki was uninstalled.
+- The scripts of the page that selects the scheduled tasks to disable run again: the name of a task in one of them was not
+  valid JavaScript, which stopped them all.
+- The guest account becomes the author of the forum posts, discussions and wiki versions of removed users: Moodle left a
+  discussion out of the list, and failed on the history of a page, when the author did not exist.
+- Their personal calendar events (name, description and location) and the dates of their own overrides and extensions go
+  too. Core stores the dates of activities with user 0, so nearly every site refused the reference and kept them all; a site
+  with few such dates accepted it and lost the course, group, category and site events a removed user had created.
+- Removing a course also removes its calendar events and feeds beside personal ones, which core stores with course 0.
 - A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
   others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
 - The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration

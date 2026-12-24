@@ -96,9 +96,34 @@ class schema_add_cascade_delete extends clean {
      * For example competency_usercomp.grade is the competency's own grade, not a grade_grades id, quiz_slots.page a page
      * number and lesson.feedback a switch. Only fields with no declared foreign key need an entry (the declared ones are
      * read, {@see is_declared_elsewhere()}), and only core's are listed: cascade_core_schema_test fails on a field
-     * core adds until somebody decides on it.
+     * core adds until somebody decides on it. rating.scaleid is declared as a key to scale all the same, and holds the
+     * maximum points when it is positive and a scale's id only when it is negative.
+     *
+     * The fields under user do name a user, but only whose act made the row (who added, created or marked), and the row
+     * belongs to a course, to the site or to somebody else: it stays when that person goes. The users cleaner deletes the
+     * calendar events, the calendar feeds, the RSS feeds and the question attempts that are a removed user's own, with the
+     * files of what goes. It empties the forum posts, which carry the replies of others, and gives them and the pages of
+     * shared wikis to the guest account.
      */
     protected const NOT_FOREIGN_KEYS = [
+        'user' => [
+            'event' => ['userid' => 1],
+            'event_subscriptions' => ['userid' => 1],
+            'question_attempt_steps' => ['userid' => 1],
+            'scale' => ['userid' => 1],
+            'scale_history' => ['userid' => 1],
+            'tag' => ['userid' => 1],
+            'adminpresets' => ['userid' => 1],
+            'adminpresets_app' => ['userid' => 1],
+            'tool_monitor_rules' => ['userid' => 1],
+            'forum_discussions' => ['userid' => 1],
+            'forum_posts' => ['userid' => 1],
+            'rating' => ['userid' => 1],
+            'wiki_pages' => ['userid' => 1],
+            'wiki_versions' => ['userid' => 1],
+            'files' => ['userid' => 1],
+            'block_rss_client' => ['userid' => 1],
+        ],
         'grade_grades' => [
             'competency_usercomp' => ['grade' => 1],
             'competency_usercompcourse' => ['grade' => 1],
@@ -115,6 +140,7 @@ class schema_add_cascade_delete extends clean {
             'forum' => ['scale' => 1],
             'glossary' => ['scale' => 1],
             'data' => ['scale' => 1],
+            'rating' => ['scaleid' => 1],
         ],
         'choice' => [
             'qtype_ddimageortext_drops' => ['choice' => 1],
@@ -138,18 +164,33 @@ class schema_add_cascade_delete extends clean {
     /**
      * References to what a user wrote or received that the name rule misses, as [parent][child] => fields.
      *
+     * The userid fields in it have a name the rule knows, but core leaves them at 0 or NULL in the rows of a team, a
+     * collaborative wiki, a guest or a group's override: as a guess, enough of those rows would have the reference refused
+     * and the text of every removed user kept. cascade_core_schema_test fails on a user reference of core until somebody
+     * decides on it. The calendar's courseid fields are here for the same reason: they are 0 in every personal event and feed.
+     *
      * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
      * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
-     * courses that are kept. {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
+     * courses that are kept. The author and the reviewer of a workshop are not here either: a submission carries the reviews
+     * others wrote and a review belongs to whoever received it, so the users cleaner empties the first and keeps the second.
+     * {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
      */
     protected const CONTENT_REFERENCES = [
         'user' => [
-            'workshop_submissions' => ['authorid'],
-            'workshop_assessments' => ['reviewerid'],
+            'assign_submission' => ['userid'],
+            'assign_overrides' => ['userid'],
+            'lesson_overrides' => ['userid'],
+            'quiz_overrides' => ['userid'],
+            'wiki_subwikis' => ['userid'],
+            'feedback_completed' => ['userid'],
+            'feedback_completedtmp' => ['userid'],
             'badge_manual_award' => ['recipientid'],
             'notifications' => ['useridto'],
         ],
-        'question_attempt_steps' => ['question_attempt_step_data' => ['attemptstepid']],
+        'course' => [
+            'event' => ['courseid'],
+            'event_subscriptions' => ['courseid'],
+        ],
         'grade_items' => ['grade_grades' => ['itemid']],
         'data_records' => ['data_content' => ['recordid']],
         'feedback_item' => ['feedback_value' => ['item'], 'feedback_valuetmp' => ['item']],
@@ -225,7 +266,7 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Is the field one of the references to users' content the name rule misses ({@see CONTENT_REFERENCES})?
+     * Is the field one of the known references to users' content ({@see CONTENT_REFERENCES})?
      *
      * @param string $parent The parent table.
      * @param \xmldb_table $table The child table.
@@ -361,8 +402,8 @@ class schema_add_cascade_delete extends clean {
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
-     * A row whose field is NULL or 0 (a team submission's userid) names no parent: it counts as a mismatch and is never
-     * deleted. The same check runs on every database; a statement the database refuses throws to the caller.
+     * A row whose field is NULL or 0 (the userid of a file nobody uploaded) names no parent: it counts as a mismatch and is
+     * never deleted. The same check runs on every database; a statement the database refuses throws to the caller.
      *
      * A content reference is known, not guessed: it is accepted whatever the data says, and its orphans are deleted
      * whatever their share.
@@ -724,10 +765,11 @@ class schema_add_cascade_delete extends clean {
                 $willuse = self::will_use_table($checks, $fieldname)
                     && !self::is_declared_elsewhere($parent, $table, $fieldname)
                     && self::can_foreign_key_be_added($parent, $tablename, $fieldname);
-                $content = !$willuse && self::is_content_reference($parent, $table, $fieldname);
+                // Asked of a field the name rule matches too: a known reference is not refused over its rows with a 0.
+                $content = self::is_content_reference($parent, $table, $fieldname);
 
                 if ($willuse || $content) {
-                    self::debug(($willuse ? 'X ' : 'C ') . " {$parent}: {$fieldname} in {$tablename}\n");
+                    self::debug(($content ? 'C ' : 'X ') . " {$parent}: {$fieldname} in {$tablename}\n");
 
                     unset(self::$unrelated[$tablename]);
 

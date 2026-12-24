@@ -107,7 +107,8 @@ class task_form extends moodleform {
 
             if (isset($addcomponent[0]) && $component != $nexttaskcomponent) {
                 // The task manager returns tasks sorted by component, so close the group before the next component's tasks.
-                $mform->addGroup($rendertasks, $class, $component, '<br>', false);
+                // Core writes the name of a group in a script as it is, where the backslash of a class name is an escape.
+                $mform->addGroup($rendertasks, "tasks{$key}", $component, '<br>', false);
                 $rendertasks = [];
             }
         }

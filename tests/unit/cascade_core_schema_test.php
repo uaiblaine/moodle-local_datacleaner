@@ -55,6 +55,86 @@ final class cascade_core_schema_test extends advanced_testcase {
         'workshop workshopform_rubric_config.workshopid',
     ];
 
+    /**
+     * Fields of core named after the user that may be NULL and stay guesses, each with why the check against the data may
+     * refuse it.
+     */
+    private const NULLABLE_GUESSES = [
+        // Core always writes the user.
+        'bigbluebuttonbn_logs.userid',
+        'xapi_states.userid',
+        // The core and cron cleaners empty them.
+        'oauth2_server_client_access_tokens.userid',
+        'task_adhoc.userid',
+        // No text of the user.
+        'events_queue.userid',
+        'my_pages.userid',
+        // A copy of other tables' text, and no index on the field: a foreign key would read the whole table per deleted user.
+        'search_simpledb_index.userid',
+    ];
+
+    /**
+     * Fields of core named after the user that are never NULL, that core fills with 0 (or a sender that is no user) in some
+     * rows and that stay guesses, each with why the check against the data may refuse it.
+     */
+    private const ZERO_GUESSES = [
+        // Core always writes 0: a personal instance belongs to the user's context and goes with it.
+        'repository_instances.userid',
+        // The site's own login: the users cleaner empties the table.
+        'badge_backpack.userid',
+        // Visitors, the command line and scheduled tasks: logs, sessions and counts, no text of the user. The cleaners of the
+        // logs, the core and the users empty most of them.
+        'config_log.userid',
+        'log.userid',
+        'logstore_standard_log.userid',
+        'mnet_log.userid',
+        'sessions.userid',
+        'stats_user_daily.userid',
+        'stats_user_monthly.userid',
+        'stats_user_weekly.userid',
+        'task_log.userid',
+        'upgrade_log.userid',
+        // The only user who may follow the link; 0 for a public one.
+        'shortlink.userid',
+        // Core's own sender is -10 or -20. The receiver of a notification is a known reference.
+        'message.useridfrom',
+        'message_read.useridfrom',
+        'messages.useridfrom',
+        'notifications.useridfrom',
+    ];
+
+    /** The others: nothing in core writes 0 to them, so only the rows of users long gone count as mismatches. */
+    private const NAMED_GUESSES = [
+        'ai_action_register.userid', 'ai_policy_register.userid', 'analytics_prediction_actions.userid',
+        'assign_allocated_marker.student', 'assign_grades.userid', 'assign_user_flags.userid', 'assign_user_mapping.userid',
+        'assignfeedback_editpdf_quick.userid', 'auth_lti_linked_login.userid', 'auth_oauth2_linked_login.userid',
+        'backup_controllers.userid', 'badge_backpack_oauth2.userid', 'badge_criteria_met.userid', 'badge_issued.userid',
+        'block_recent_activity.userid', 'block_recentlyaccesseditems.userid', 'blog_external.userid',
+        'choice_answers.userid', 'cohort_members.userid', 'comments.userid', 'communication_user.userid',
+        'competency_plan.userid', 'competency_usercomp.userid', 'competency_usercompcourse.userid',
+        'competency_usercompplan.userid', 'competency_userevidence.userid', 'course_completion_crit_compl.userid',
+        'course_completions.userid', 'course_modules_completion.userid', 'course_modules_viewed.userid', 'data_records.userid',
+        'enrol_flatfile.userid', 'enrol_lti_users.userid', 'enrol_paypal.userid',
+        'external_services_users.userid', 'external_tokens.userid', 'favourite.userid', 'forum_digests.userid',
+        'forum_discussion_subs.userid', 'forum_grades.userid', 'forum_queue.userid', 'forum_read.userid',
+        'forum_subscriptions.userid', 'forum_track_prefs.userid',
+        'glossary_entries.userid', 'grade_grades.userid', 'grade_grades_history.userid', 'grade_import_values.userid',
+        'groups_members.userid', 'h5pactivity_attempts.userid', 'infected_files.userid', 'lesson_attempts.userid',
+        'lesson_branch.userid', 'lesson_grades.userid', 'lesson_timer.userid', 'lti_submission.userid',
+        'message_contact_requests.userid', 'message_contacts.userid', 'message_conversation_actions.userid',
+        'message_conversation_members.userid', 'message_user_actions.userid', 'message_users_blocked.userid',
+        'messageinbound_messagelist.userid', 'mnet_session.userid', 'oauth2_refresh_token.userid',
+        'oauth2_server_client_auth_codes.userid', 'oauth2_server_client_granted_scopes.userid', 'payments.userid',
+        'portfolio_instance_user.userid', 'portfolio_log.userid', 'portfolio_tempdata.userid', 'post.userid',
+        'quiz_attempts.userid', 'quiz_grades.userid', 'rest_api_tokens.userid', 'role_assignments.userid',
+        'scorm_aicc_session.userid', 'scorm_attempt.userid', 'tiny_autosave.userid', 'tool_cohortroles.userid',
+        'tool_dataprivacy_request.userid', 'tool_mfa.userid', 'tool_mfa_auth.userid', 'tool_mfa_secrets.userid',
+        'tool_monitor_history.userid', 'tool_monitor_subscriptions.userid',
+        'tool_policy_acceptances.userid', 'user_devices.userid', 'user_enrolments.userid', 'user_info_data.userid',
+        'user_lastaccess.userid', 'user_password_history.userid', 'user_password_resets.userid', 'user_preferences.userid',
+        'user_private_key.userid', 'wiki_locks.userid', 'workshop_aggregations.userid',
+    ];
+
     /** Fields core declares with a key to the wrong table that the discovery reads by name all the same. */
     private const MISDECLARED = ['course_modules lti_tool_settings.coursemoduleid'];
 
@@ -152,8 +232,58 @@ final class cascade_core_schema_test extends advanced_testcase {
     }
 
     /**
-     * The tables that hold what a user wrote are reached through a field not named after their parent; a field of the
-     * same kind that names somebody else's act (who graded, who created) is not.
+     * A user reference that may be NULL is refused as a guess once enough rows name nobody, and the rows of every removed
+     * user stay: each of core's is either a known reference or was read and may be refused. One that core adds fails here
+     * until somebody decides on it.
+     */
+    public function test_every_nullable_user_reference_is_decided(): void {
+        $guesses = [];
+        foreach (self::discover() as $reference => $marker) {
+            [$parent, $field] = explode(' ', $reference);
+            [$child, $fieldname] = explode('.', $field);
+            if ($marker === 'X' && $parent === 'user' && !self::$schema->getTable($child)->getField($fieldname)->getNotNull()) {
+                $guesses[] = $field;
+            }
+        }
+        $this->assertEqualsCanonicalizing(self::NULLABLE_GUESSES, $guesses);
+    }
+
+    /**
+     * The same for a user reference that may not be NULL, where core writes 0 for nobody: the schema cannot tell which
+     * fields those are, so every one is listed, and one that core adds fails here until somebody reads who writes it.
+     */
+    public function test_every_required_user_reference_is_decided(): void {
+        $guesses = [];
+        foreach (self::discover() as $reference => $marker) {
+            [$parent, $field] = explode(' ', $reference);
+            [$child, $fieldname] = explode('.', $field);
+            if ($marker === 'X' && $parent === 'user' && self::$schema->getTable($child)->getField($fieldname)->getNotNull()) {
+                $guesses[] = $field;
+            }
+        }
+        $this->assertEqualsCanonicalizing([...self::ZERO_GUESSES, ...self::NAMED_GUESSES], $guesses);
+        $this->assertSame([], array_intersect(self::ZERO_GUESSES, self::NAMED_GUESSES));
+
+        // A field that names whose act made a row of others is neither a guess nor a known reference; the cleaner of the
+        // users deletes the calendar rows, the feeds, the files and the question attempts that are a user's own, and empties
+        // the forum posts.
+        $acts = [
+            'event', 'event_subscriptions', 'question_attempt_steps', 'scale', 'scale_history', 'tag', 'adminpresets',
+            'adminpresets_app', 'tool_monitor_rules', 'forum_discussions', 'forum_posts', 'rating', 'wiki_pages', 'wiki_versions',
+            'files', 'block_rss_client',
+        ];
+        foreach ($acts as $table) {
+            $this->assertNotNull(self::$schema->getTable($table)?->getField('userid'), $table);
+            $this->assertArrayNotHasKey("user {$table}.userid", self::discover());
+        }
+        $this->assertSame('C', self::discover()['course event.courseid'] ?? null);
+        $this->assertSame('C', self::discover()['course event_subscriptions.courseid'] ?? null);
+    }
+
+    /**
+     * The tables that hold what a user wrote are reached through a field not named after their parent, or through a
+     * userid core leaves empty in the rows of a group or a guest; a field that names somebody else's act (who graded, who
+     * created) is not followed.
      */
     public function test_content_references_are_reached(): void {
         $content = array_keys(array_filter(self::discover(), fn($marker) => $marker === 'C'));
@@ -168,12 +298,16 @@ final class cascade_core_schema_test extends advanced_testcase {
             'forum_discussions forum_posts.discussion',
             'grade_items grade_grades.itemid',
             'h5pactivity_attempts h5pactivity_attempts_results.attemptid',
-            'question_attempt_steps question_attempt_step_data.attemptstepid',
             'scorm_attempt scorm_scoes_value.attemptid',
+            'user assign_overrides.userid',
+            'user assign_submission.userid',
             'user badge_manual_award.recipientid',
+            'user feedback_completed.userid',
+            'user feedback_completedtmp.userid',
+            'user lesson_overrides.userid',
             'user notifications.useridto',
-            'user workshop_assessments.reviewerid',
-            'user workshop_submissions.authorid',
+            'user quiz_overrides.userid',
+            'user wiki_subwikis.userid',
             'wiki_pages wiki_versions.pageid',
             'workshop_assessments workshop_grades.assessmentid',
             'workshop_submissions workshop_assessments.submissionid',
@@ -181,8 +315,9 @@ final class cascade_core_schema_test extends advanced_testcase {
         $this->assertSame([], array_diff($expected, $content));
 
         $others = [
+            'user workshop_submissions.authorid', 'user workshop_assessments.reviewerid',
             'user workshop_submissions.gradeoverby', 'user question.createdby', 'user badge_manual_award.issuerid',
-            'grade_categories grade_items.categoryid', 'groupings course_modules.groupingid',
+            'grade_categories grade_items.categoryid', 'groupings course_modules.groupingid', 'scale rating.scaleid',
         ];
         $this->assertSame([], array_intersect($others, array_keys(self::discover())));
 

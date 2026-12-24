@@ -109,7 +109,15 @@ FORK.md                       branch model, sync procedure, patch ledger
   `secure-by-design` first.
 - **Cascade discovery guesses by field name** (`schema_add_cascade_delete`): a wrong guess deletes rows of kept courses.
   A field declared as a key elsewhere is skipped, an undeclared false one goes in `NOT_FOREIGN_KEYS`, and a reference to
-  users' text the names miss in `CONTENT_REFERENCES`: never "every declared key", which would cascade through
+  users' text the names miss, or that core leaves at 0 or NULL (a team, a guest, a group's override, the course of a personal
+  event), in `CONTENT_REFERENCES`. A user field that
+  only names whose act made the row (`event.userid`, `event_subscriptions.userid`, `question_attempt_steps.userid`,
+  `scale.userid`, `forum_posts.userid`, `rating.userid`, `wiki_pages.userid`, `files.userid`) goes in `NOT_FOREIGN_KEYS`, and the users
+  cleaner deletes a removed user's own rows itself (`delete_own_rows()`), asking for a module's tables before it names them
+  (`has_tables()`): a site may have uninstalled any. A question attempt is judged by the owner of its quiz attempt, never by its first step alone: a
+  teacher who updates it to another question version starts it again. What a removed user wrote among others (forum, shared
+  wiki, workshop) stays under the guest account, never under a user who does not exist: core inner-joins or type-hints the author.
+  Never "every declared key", which would cascade through
   `createdby` and `categoryid`. `cascade_core_schema_test` replays the rule over core and `credential_columns_test` lists
   core's credential columns: after a core update a red one asks for a decision, not for a longer list by reflex.
 - **`local_envbar` only through `\core\di::get(local\envbar::class)`**: tests replace it with

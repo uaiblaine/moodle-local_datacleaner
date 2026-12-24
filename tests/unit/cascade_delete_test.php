@@ -586,8 +586,21 @@ final class cascade_delete_test extends advanced_testcase {
      * @param callable|null $before Called in the cleaner's execute(), once the discovery is done.
      */
     private function run_probe_wash(?callable $before): void {
-        global $CFG;
         cascadeprobe::$before = $before;
+        try {
+            $this->run_wash_of('datacleanercascadeprobe');
+        } finally {
+            cascadeprobe::$before = null;
+        }
+    }
+
+    /**
+     * Run a real wash of one cleaner on a site the safety checks pass, without its output.
+     *
+     * @param string $cleaner The cleaner's name.
+     */
+    private function run_wash_of(string $cleaner): void {
+        global $CFG;
 
         set_config('original_wwwroot', base64_encode('https://prod.example.com'));
         $CFG->config_php_settings[lib::FLAG_KEY] = true;
@@ -597,10 +610,9 @@ final class cascade_delete_test extends advanced_testcase {
 
         ob_start();
         try {
-            clean::run_wash([(object) ['name' => 'datacleanercascadeprobe', 'sortorder' => 10]], []);
+            clean::run_wash([(object) ['name' => $cleaner, 'sortorder' => 10]], []);
         } finally {
             ob_end_clean();
-            cascadeprobe::$before = null;
             // A real run logs its context through debugging(), which this test does not assert.
             $this->resetDebugging();
             clean::set_options(['force' => false, 'reset' => false]);
@@ -818,9 +830,9 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * What a deleted user wrote goes with the row it hangs off: the essay, the workshop submission and its assessment, the
-     * database entry's text, the quiz answer and the feedback answer. The kept user's stay, and so does a row whose
-     * reference is 0, on a small table where the check against the data would have refused the reference.
+     * What a deleted user wrote goes with the row it hangs off: the essay, the database entry's text and the feedback answer.
+     * The kept user's stay, and so does a row whose reference is 0, on a small table where the check against the data would have
+     * refused the reference.
      */
     public function test_deleted_user_loses_the_text_they_wrote(): void {
         global $DB;
@@ -835,25 +847,11 @@ final class cascade_delete_test extends advanced_testcase {
             $rows[$whose]['assignsubmission_onlinetext'] = $DB->insert_record('assignsubmission_onlinetext', (object) [
                 'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
             ]);
-            $rows[$whose]['workshop_submissions'] = $DB->insert_record('workshop_submissions', (object) [
-                'workshopid' => 1, 'authorid' => $user->id, 'timecreated' => $now, 'timemodified' => $now, 'title' => 'x',
-                'content' => 'x',
-            ]);
-            $rows[$whose]['workshop_assessments'] = $DB->insert_record('workshop_assessments', (object) [
-                'submissionid' => $rows[$whose]['workshop_submissions'], 'reviewerid' => $kept->id, 'weight' => 1,
-            ]);
             $record = $DB->insert_record('data_records', (object) [
                 'userid' => $user->id, 'dataid' => 1, 'timecreated' => $now, 'timemodified' => $now,
             ]);
             $rows[$whose]['data_content'] = $DB->insert_record('data_content', (object) [
                 'fieldid' => 1, 'recordid' => $record, 'content' => 'x',
-            ]);
-            $step = $DB->insert_record('question_attempt_steps', (object) [
-                'questionattemptid' => $user->id, 'sequencenumber' => 0, 'state' => 'complete', 'timecreated' => $now,
-                'userid' => $user->id,
-            ]);
-            $rows[$whose]['question_attempt_step_data'] = $DB->insert_record('question_attempt_step_data', (object) [
-                'attemptstepid' => $step, 'name' => 'answer', 'value' => 'x',
             ]);
             $completed = $DB->insert_record('feedback_completed', (object) ['feedback' => 1, 'userid' => $user->id]);
             $rows[$whose]['feedback_value'] = $DB->insert_record('feedback_value', (object) [
@@ -863,8 +861,7 @@ final class cascade_delete_test extends advanced_testcase {
         $unnamed = $DB->insert_record('data_content', (object) ['fieldid' => 1, 'recordid' => 0, 'content' => 'x']);
 
         $this->discover_core([
-            'user', 'assign_submission', 'assignsubmission_onlinetext', 'workshop_submissions', 'workshop_assessments',
-            'data_records', 'data_content', 'question_attempt_steps', 'question_attempt_step_data', 'feedback_completed',
+            'user', 'assign_submission', 'assignsubmission_onlinetext', 'data_records', 'data_content', 'feedback_completed',
             'feedback_value',
         ], 'user');
         $DB->delete_records('user', ['id' => $deleted->id]);
@@ -880,13 +877,17 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * Core stores a team submission with userid 0: it names no user, so the check of the guessed user reference leaves it,
-     * and with it the group's text, though the share of such rows is under the threshold. The submission of a user who
-     * no longer exists goes with its text (the control).
+     * Core stores a team submission with userid 0: it names no user, so it stays with the group's text, a few such rows
+     * or nearly all of them. The submission of a user who no longer exists, or whom the wash deletes, goes with its text
+     * whatever the share of team rows, and the one of a kept user stays (the controls).
+     *
+     * @param int $individual How many submissions of a kept user stand beside the three of teams.
      */
-    public function test_team_submissions_and_their_text_are_kept(): void {
+    #[\PHPUnit\Framework\Attributes\DataProvider('individual_submissions_provider')]
+    public function test_team_submissions_and_their_text_are_kept(int $individual): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
         $now = time();
         $submit = function (int $userid, int $groupid, int $attempt) use ($DB, $now): array {
             $submission = (int) $DB->insert_record('assign_submission', (object) [
@@ -897,22 +898,779 @@ final class cascade_delete_test extends advanced_testcase {
                 'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
             ])];
         };
-        for ($i = 0; $i < 150; $i++) {
-            $submit((int) $user->id, 0, $i);
+        $kept = [];
+        for ($i = 0; $i < $individual; $i++) {
+            $kept[] = $submit((int) $user->id, 0, $i);
         }
-        $teams = [$submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0)];
-        [$orphan, $orphantext] = $submit(999999999, 0, 0);
+        array_push($kept, $submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0));
+        $gone = [$submit(999999999, 0, 0), $submit((int) $removed->id, 0, 0)];
 
         $this->discover_core(['user', 'assign_submission', 'assignsubmission_onlinetext'], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
         $this->sweep(self::PORTABLE);
 
-        // The reference was accepted, so the rows were under the threshold.
-        $this->assertContains(['user', 'assign_submission', 'userid'], $this->references());
-        $this->assertFalse($DB->record_exists('assign_submission', ['id' => $orphan]));
-        $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $orphantext]));
-        foreach ($teams as [$submission, $text]) {
+        foreach ($gone as [$submission, $text]) {
+            $this->assertFalse($DB->record_exists('assign_submission', ['id' => $submission]));
+            $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+        foreach ($kept as [$submission, $text]) {
             $this->assertTrue($DB->record_exists('assign_submission', ['id' => $submission]));
             $this->assertTrue($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+    }
+
+    /**
+     * Team submissions under the default mismatch threshold, and as most of the rows.
+     *
+     * @return array
+     */
+    public static function individual_submissions_provider(): array {
+        return ['a few team submissions' => [150], 'mostly team submissions' => [1]];
+    }
+
+    /**
+     * A removed user's own wiki and feedback answers go though most rows of their tables name nobody: core stores a
+     * collaborative wiki, and the answers of a guest, with userid 0, and those stay with their text. The page names whoever
+     * saved it last, which is the removed user in the wikis of the others too.
+     */
+    public function test_wikis_and_answers_go_beside_rows_that_name_nobody(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
+        $write = function (int $userid, int $number) use ($DB, $removed): array {
+            $subwiki = $DB->insert_record('wiki_subwikis', (object) ['wikiid' => $number, 'groupid' => 0, 'userid' => $userid]);
+            $rows = ['wiki_subwikis' => $subwiki, 'wiki_pages' => $DB->insert_record('wiki_pages', (object) [
+                'subwikiid' => $subwiki, 'title' => 'Page', 'cachedcontent' => 'text', 'userid' => $removed->id,
+            ])];
+            $answers = ['feedback_completed' => 'feedback_value', 'feedback_completedtmp' => 'feedback_valuetmp'];
+            foreach ($answers as $done => $value) {
+                $rows[$done] = $DB->insert_record($done, (object) ['feedback' => 1, 'userid' => $userid, 'guestid' => '']);
+                $rows[$value] = $DB->insert_record($value, (object) [
+                    'course_id' => 0, 'item' => $number, 'completed' => $rows[$done], 'value' => 'answer',
+                ]);
+            }
+            return $rows;
+        };
+        $kept = [$write((int) $user->id, 1), $write(0, 2), $write(0, 3), $write(0, 4)];
+        $gone = $write((int) $removed->id, 5);
+
+        $this->discover_core([
+            'user', 'wiki_subwikis', 'wiki_pages', 'feedback_completed', 'feedback_value', 'feedback_completedtmp',
+            'feedback_valuetmp',
+        ], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
+        $this->sweep(self::PORTABLE);
+
+        foreach ($gone as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), "{$table} of the removed user");
+        }
+        foreach ($kept as $index => $rows) {
+            foreach ($rows as $table => $id) {
+                $this->assertTrue($DB->record_exists($table, ['id' => $id]), "{$table} of writer {$index}");
+            }
+        }
+    }
+
+    /**
+     * The overrides of a removed user, with the reason a teacher wrote, go beside one row that names nobody in a small table
+     * (a group's override); that row and those of a kept user stay.
+     *
+     * @param string $table The table.
+     * @param array $fields The other fields a row needs.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('nullable_user_reference_provider')]
+    public function test_rows_of_a_removed_user_go_beside_one_that_names_nobody(string $table, array $fields): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
+        $ids = [];
+        foreach (['kept' => $user->id, 'nobody' => null, 'removed' => $removed->id] as $who => $userid) {
+            $ids[$who] = (int) $DB->insert_record($table, (object) (['userid' => $userid] + $fields));
+        }
+        $this->assertNull($DB->get_field($table, 'userid', ['id' => $ids['nobody']], MUST_EXIST));
+
+        $this->discover_core(['user', $table], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
+        $this->sweep(self::PORTABLE);
+
+        $this->assertFalse($DB->record_exists($table, ['id' => $ids['removed']]));
+        $this->assertTrue($DB->record_exists($table, ['id' => $ids['kept']]));
+        $this->assertTrue($DB->record_exists($table, ['id' => $ids['nobody']]));
+    }
+
+    /**
+     * Core's user references that are NULL in the rows of a group.
+     *
+     * @return array
+     */
+    public static function nullable_user_reference_provider(): array {
+        return [
+            'quiz override' => ['quiz_overrides', ['quiz' => 1, 'reason' => 'medical']],
+            'assignment override' => ['assign_overrides', ['assignid' => 1, 'reason' => 'medical']],
+            'lesson override' => ['lesson_overrides', ['lessonid' => 1, 'reason' => 'medical']],
+        ];
+    }
+
+    /**
+     * A calendar event with nothing but its owner fields set.
+     *
+     * @param array $fields The fields.
+     * @return int The new id.
+     */
+    private function calendar_event(array $fields): int {
+        global $DB;
+        return (int) $DB->insert_record('event', (object) ($fields + [
+            'name' => 'Clinic', 'description' => 'With my doctor', 'location' => 'Room 5', 'modulename' => '',
+            'eventtype' => 'user', 'timestart' => 1, 'uuid' => '',
+        ]));
+    }
+
+    /**
+     * A wash that removes users takes the calendar events that are theirs alone, a personal one and the date of their own
+     * override, whatever the share of the table's rows with user 0 (the dates of activities). The events a removed user
+     * created for a course, a group, a category or the site stay, and so do a kept user's.
+     *
+     * @param int $personal How many personal events a kept user has: enough for the field to pass the check of a guess, or one.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('personal_events_provider')]
+    public function test_wash_removes_the_personal_events_of_removed_users(int $personal): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = $generator->create_user(['username' => 'stayshere']);
+        $course = (int) $generator->create_course()->id;
+        $group = (int) $generator->create_group(['courseid' => $course])->id;
+        $category = (int) $generator->create_category()->id;
+        set_config('keepusernames', $user->username, 'cleaner_delete_users');
+
+        $kept = [];
+        for ($i = 0; $i < $personal; $i++) {
+            $kept["personal {$i}"] = $this->calendar_event(['userid' => $user->id]);
+        }
+        $date = ['modulename' => 'assign', 'instance' => 1, 'eventtype' => 'due'];
+        $kept += [
+            'date of an activity' => $this->calendar_event(['courseid' => $course, 'userid' => 0] + $date),
+            'date of another activity' => $this->calendar_event(['courseid' => $course, 'userid' => 0] + $date),
+            'override of a kept user' => $this->calendar_event(['userid' => $user->id] + $date),
+            'course' => $this->calendar_event(['courseid' => $course, 'userid' => $removed, 'eventtype' => 'course']),
+            'group' => $this->calendar_event([
+                'courseid' => $course, 'groupid' => $group, 'userid' => $removed, 'eventtype' => 'group',
+            ]),
+            'category' => $this->calendar_event(['categoryid' => $category, 'userid' => $removed, 'eventtype' => 'category']),
+            'site' => $this->calendar_event(['courseid' => SITEID, 'userid' => $removed, 'eventtype' => 'site']),
+            'nobody' => $this->calendar_event(['userid' => 0]),
+        ];
+        $gone = [
+            'personal' => $this->calendar_event(['userid' => $removed]),
+            'override' => $this->calendar_event(['userid' => $removed] + $date),
+        ];
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $this->assertTrue($DB->record_exists('user', ['id' => $user->id]));
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('event', ['id' => $id]), "{$what} event of the removed user");
+        }
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('event', ['id' => $id]), "{$what} event");
+        }
+    }
+
+    /**
+     * The guess event.userid refused (two dates in a small table) and accepted (under the threshold).
+     *
+     * @return array
+     */
+    public static function personal_events_provider(): array {
+        return ['a small calendar' => [1], 'few activity dates' => [150]];
+    }
+
+    /**
+     * The feeds a removed user added to a course, a group, a category and the site stay with the events imported from them:
+     * the calendar of everybody who sees such an event reads its feed, and fails without it. The user's own feed goes with
+     * its events, and a kept user's stays.
+     */
+    public function test_wash_keeps_the_feeds_a_removed_user_added_for_others(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/calendar/lib.php');
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = $generator->create_user(['username' => 'stayshere']);
+        $course = (int) $generator->create_course()->id;
+        $group = (int) $generator->create_group(['courseid' => $course])->id;
+        $generator->enrol_user($user->id, $course);
+        set_config('keepusernames', $user->username, 'cleaner_delete_users');
+
+        $import = function (string $type, int $userid, array $owner) use ($DB): array {
+            $owner += ['eventtype' => $type, 'userid' => $userid, 'courseid' => 0, 'groupid' => 0, 'categoryid' => 0];
+            $feed = (int) $DB->insert_record('event_subscriptions', (object) ($owner + [
+                'url' => 'https://calendar.example.com/feed.ics', 'name' => 'Feed',
+            ]));
+            return [$feed, $this->calendar_event(['subscriptionid' => $feed, 'timestart' => time()] + $owner)];
+        };
+        $kept = [
+            'course' => $import('course', $removed, ['courseid' => $course]),
+            'group' => $import('group', $removed, ['courseid' => $course, 'groupid' => $group]),
+            'category' => $import('category', $removed, ['categoryid' => (int) $generator->create_category()->id]),
+            'site' => $import('site', $removed, ['courseid' => SITEID]),
+            'kept user' => $import('user', (int) $user->id, []),
+        ];
+        $gone = $import('user', $removed, []);
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $this->assertFalse($DB->record_exists('event_subscriptions', ['id' => $gone[0]]));
+        $this->assertFalse($DB->record_exists('event', ['id' => $gone[1]]));
+        foreach ($kept as $what => [$feed, $event]) {
+            $this->assertTrue($DB->record_exists('event_subscriptions', ['id' => $feed]), "{$what} feed");
+            $this->assertTrue($DB->record_exists('event', ['id' => $event]), "event of the {$what} feed");
+        }
+
+        // The door of the failure: the calendar of a kept student.
+        $this->setUser($user);
+        $PAGE->set_url('/calendar/view.php');
+        [$view] = calendar_get_view(\calendar_information::create(time(), $course), 'day');
+        $this->assertContains($kept['course'][1], array_map(fn($event) => (int) $event->id, $view->events));
+    }
+
+    /**
+     * Write an attempt at one question with a step per user, each with one value.
+     *
+     * @param int $usage The question usage.
+     * @param int $slot The slot.
+     * @param array $userids Who took each step, the first one started the question.
+     * @return array Ids of the steps and of their values.
+     */
+    private function question_attempt(int $usage, int $slot, array $userids): array {
+        global $DB;
+        $attempt = $DB->insert_record('question_attempts', (object) [
+            'questionusageid' => $usage, 'slot' => $slot, 'behaviour' => 'manualgraded', 'questionid' => 1, 'maxmark' => 1,
+            'minfraction' => 0, 'timemodified' => 1,
+        ]);
+        $ids = ['question_attempt_steps' => [], 'question_attempt_step_data' => []];
+        foreach ($userids as $number => $userid) {
+            $step = (int) $DB->insert_record('question_attempt_steps', (object) [
+                'questionattemptid' => $attempt, 'sequencenumber' => $number, 'state' => 'complete', 'timecreated' => 1,
+                'userid' => $userid,
+            ]);
+            $ids['question_attempt_steps'][] = $step;
+            $ids['question_attempt_step_data'][] = (int) $DB->insert_record('question_attempt_step_data', (object) [
+                'attemptstepid' => $step, 'name' => 'answer', 'value' => 'x',
+            ]);
+        }
+        return $ids;
+    }
+
+    /**
+     * The attempts at questions go with whose they are, not with who acted on them: the marks and comments of a removed
+     * teacher stay in a kept student's attempt, and a removed student's go whole, a kept teacher's mark included. A teacher
+     * who updates an attempt to another version of a question starts it again in the student's attempt.
+     */
+    public function test_wash_removes_the_question_attempts_of_removed_users(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $otherremoved = (int) $generator->create_user()->id;
+        $teacher = (int) $generator->create_user(['username' => 'keptteacher'])->id;
+        $student = (int) $generator->create_user(['username' => 'keptstudent'])->id;
+        set_config('keepusernames', 'keptteacher,keptstudent', 'cleaner_delete_users');
+        $quiz = (int) $generator->create_module('quiz', ['course' => $generator->create_course()->id])->id;
+        $usage = fn(string $component) => (int) $DB->insert_record('question_usages', (object) [
+            'contextid' => SYSCONTEXTID, 'component' => $component, 'preferredbehaviour' => 'deferredfeedback',
+        ]);
+        $quizattempt = function (int $userid) use ($DB, $quiz, $usage): int {
+            $id = $usage('mod_quiz');
+            $DB->insert_record('quiz_attempts', (object) [
+                'quiz' => $quiz, 'userid' => $userid, 'attempt' => 1, 'uniqueid' => $id, 'layout' => '1,0',
+            ]);
+            return $id;
+        };
+
+        $own = $quizattempt($student);
+        $kept = [
+            'marked by a removed teacher' => $this->question_attempt($own, 1, [$student, $student, $removed]),
+            'started again by a removed teacher' => $this->question_attempt($own, 2, [$removed, $student]),
+            'of another component, marked by a removed teacher' =>
+                $this->question_attempt($usage('mod_other'), 1, [$student, $removed]),
+            'started by nobody' => $this->question_attempt($usage('mod_other'), 1, [null, $removed]),
+        ];
+        $theirs = $quizattempt($removed);
+        $gone = [
+            'marked by a kept teacher' => $this->question_attempt($theirs, 1, [$removed, $removed, $teacher]),
+            'started again by a kept teacher' => $this->question_attempt($quizattempt($otherremoved), 1, [$teacher, $otherremoved]),
+            'of another component' => $this->question_attempt($usage('mod_other'), 1, [$removed, $teacher]),
+        ];
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertSame([$student, $teacher], array_map('intval', $DB->get_fieldset_select(
+            'user',
+            'id',
+            'id IN (?, ?, ?, ?) ORDER BY username',
+            [$removed, $otherremoved, $student, $teacher]
+        )));
+        foreach ([[$kept, true], [$gone, false]] as [$attempts, $stays]) {
+            foreach ($attempts as $what => $tables) {
+                foreach ($tables as $table => $ids) {
+                    [$sql, $params] = $DB->get_in_or_equal($ids);
+                    $found = $DB->count_records_select($table, "id {$sql}", $params);
+                    $this->assertSame($stays ? count($ids) : 0, $found, "{$table} {$what}");
+                }
+            }
+        }
+    }
+
+    /**
+     * What a removed teacher made for a course that is kept, or for the site, stays, though the check against the data finds
+     * nothing against the field: a scale with the grade item and the grade that use it, a tag, a monitor rule and a preset.
+     */
+    public function test_what_a_removed_user_made_for_others_stays(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $student = $generator->create_user();
+        $course = (int) $generator->create_course()->id;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $scale = (int) $generator->create_scale(['courseid' => $course, 'userid' => $removed])->id;
+        $item = (int) $generator->create_grade_item(['courseid' => $course, 'scaleid' => $scale])->id;
+        $tag = (int) $generator->create_tag(['name' => 'algebra', 'userid' => $removed, 'isstandard' => 1])->id;
+        $kept = [
+            'scale' => $scale,
+            'grade_items' => $item,
+            'grade_grades' => (int) $DB->insert_record('grade_grades', (object) ['itemid' => $item, 'userid' => $student->id]),
+            'tag' => $tag,
+            'tag_instance' => (int) $DB->insert_record('tag_instance', (object) [
+                'tagid' => $tag, 'component' => 'core', 'itemtype' => 'course', 'itemid' => $course,
+                'contextid' => \context_course::instance($course)->id, 'timecreated' => 1, 'timemodified' => 1,
+            ]),
+            'tool_monitor_rules' => (int) $DB->insert_record('tool_monitor_rules', (object) [
+                'descriptionformat' => 1, 'name' => 'Rule', 'userid' => $removed, 'courseid' => $course,
+                'plugin' => 'core', 'eventname' => '\\core\\event\\course_viewed', 'template' => 'x', 'templateformat' => 1,
+                'frequency' => 1, 'timewindow' => 60, 'timemodified' => 1, 'timecreated' => 1,
+            ]),
+            'adminpresets' => (int) $DB->insert_record('adminpresets', (object) [
+                'userid' => $removed, 'name' => 'Preset', 'site' => 'x', 'author' => 'x', 'moodleversion' => 'x',
+                'moodlerelease' => 'x', 'timecreated' => 1,
+            ]),
+        ];
+        $grade = (int) $DB->insert_record('grade_grades', (object) ['itemid' => $item, 'userid' => $removed]);
+
+        $this->discover_core(['user', ...array_keys($kept)], 'user');
+        $DB->delete_records('user', ['id' => $removed]);
+        $this->sweep(self::PORTABLE);
+
+        // The control: the removed user's own grade goes.
+        $this->assertFalse($DB->record_exists('grade_grades', ['id' => $grade]));
+        foreach ($kept as $table => $id) {
+            $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+        }
+    }
+
+    /**
+     * The discussions a removed user started, and the ones they replied to, stay with the replies and the ratings of the users
+     * who are kept, a rating whose maximum points are no scale's id included; the text, the attachments, the tags and the
+     * received ratings of the removed user's posts go. The forum shows them to a kept student: core lists no discussion, and
+     * shows no post, whose author does not exist.
+     */
+    public function test_wash_keeps_the_replies_to_the_posts_of_a_removed_user(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/forum/externallib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = $generator->create_and_enrol($course, 'editingteacher');
+        $student = $generator->create_and_enrol($course, 'student', ['username' => 'stayshere']);
+        set_config('keepusernames', $student->username, 'cleaner_delete_users');
+        $forum = $generator->create_module('forum', ['course' => $course->id]);
+        $context = \context_module::instance($forum->cmid);
+        $forums = $generator->get_plugin_generator('mod_forum');
+
+        $write = function (\stdClass $author, \stdClass $replier, string $name) use ($DB, $course, $forum, $context, $forums) {
+            $this->setUser($author);
+            $discussion = (int) $forums->create_discussion([
+                'course' => $course->id, 'forum' => $forum->id, 'userid' => $author->id, 'name' => $name,
+                'message' => "Text of {$name}",
+            ])->id;
+            $first = (int) $DB->get_field('forum_discussions', 'firstpost', ['id' => $discussion]);
+            $reply = (int) $forums->create_post([
+                'discussion' => $discussion, 'parent' => $first, 'userid' => $replier->id, 'subject' => "Re: {$name}",
+                'message' => "Reply to {$name}",
+            ])->id;
+            foreach ([[$first, $replier], [$reply, $author]] as [$post, $rater]) {
+                get_file_storage()->create_file_from_string([
+                    'contextid' => $context->id, 'component' => 'mod_forum', 'filearea' => 'attachment', 'itemid' => $post,
+                    'filepath' => '/', 'filename' => 'a.txt',
+                ], 'x');
+                \core_tag_tag::set_item_tags('mod_forum', 'forum_posts', $post, $context, ["tag{$post}"]);
+                $DB->insert_record('rating', (object) [
+                    'contextid' => $context->id, 'component' => 'mod_forum', 'ratingarea' => 'post', 'itemid' => $post,
+                    'scaleid' => 100, 'rating' => 80, 'userid' => $rater->id, 'timecreated' => 1, 'timemodified' => 1,
+                ]);
+            }
+            return [$discussion, $first, $reply];
+        };
+        [$theirs, $gonefirst, $keptreply] = $write($removed, $student, 'Exam doubts');
+        [$own, $keptfirst, $gonereply] = $write($student, $removed, 'Study group');
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed->id]));
+        $traces = fn(int $post): array => [
+            $DB->record_exists('files', ['component' => 'mod_forum', 'itemid' => $post, 'filename' => 'a.txt']),
+            $DB->record_exists('tag_instance', ['component' => 'mod_forum', 'itemid' => $post]),
+            $DB->record_exists('rating', ['component' => 'mod_forum', 'itemid' => $post]),
+        ];
+        foreach ([$gonefirst, $gonereply] as $post) {
+            $row = $DB->get_record('forum_posts', ['id' => $post], '*', MUST_EXIST);
+            $this->assertSame(['', '', '1'], [$row->subject, $row->message, (string) $row->deleted]);
+            $this->assertSame([false, false, false], $traces($post));
+        }
+        // The rating a removed teacher gave to a kept student's post is one of these.
+        foreach ([$keptfirst => 'Text of Study group', $keptreply => 'Reply to Exam doubts'] as $post => $message) {
+            $row = $DB->get_record('forum_posts', ['id' => $post], '*', MUST_EXIST);
+            $this->assertSame([$message, '0', $student->id], [$row->message, (string) $row->deleted, $row->userid]);
+            $this->assertSame([true, true, true], $traces($post));
+        }
+
+        // The door: the list of discussions and the posts of each, as the kept student reads them.
+        $this->setUser($student);
+        $list = \mod_forum_external::get_forum_discussions($forum->id)['discussions'];
+        $names = array_column($list, 'name', 'discussion');
+        ksort($names);
+        $this->assertSame([$theirs => get_string('forumsubjectdeleted', 'forum'), $own => 'Study group'], $names);
+        foreach ([$theirs => $keptreply, $own => $keptfirst] as $discussion => $post) {
+            $posts = \mod_forum_external::get_discussion_posts($discussion, 'created', 'ASC')['posts'];
+            // Core's own call for the read tracking, about a forum object it builds itself.
+            $this->resetDebugging();
+            $this->assertCount(2, $posts);
+            $this->assertSame([$post], array_values(array_map(
+                fn($shown) => (int) $shown->id,
+                array_filter($posts, fn($shown) => !$shown->isdeleted)
+            )));
+        }
+    }
+
+    /**
+     * The page of a collaborative wiki stays with every version when a removed user saved it last, and its history opens; the
+     * removed user's own wiki goes whole, the version a kept teacher saved included.
+     */
+    public function test_wash_keeps_the_shared_wiki_pages_a_removed_user_edited(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/mod/wiki/pagelib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = $generator->create_and_enrol($course, 'editingteacher');
+        $kept = $generator->create_and_enrol($course, 'editingteacher', ['username' => 'stayshere']);
+        set_config('keepusernames', $kept->username, 'cleaner_delete_users');
+        $wikis = $generator->get_plugin_generator('mod_wiki');
+        $write = function (string $mode, int $owner) use ($course, $generator, $kept, $removed, $wikis): array {
+            $wiki = $generator->create_module('wiki', ['course' => $course->id, 'wikimode' => $mode]);
+            $page = ['title' => 'Shared', 'group' => 0, 'userid' => $owner];
+            foreach ([[$kept, 'First'], [$removed, 'Second']] as [$author, $content]) {
+                $this->setUser($author);
+                $id = (int) $wikis->create_page($wiki, $page + ['content' => $content])->id;
+            }
+            return [$wiki, $id];
+        };
+        [$wiki, $shared] = $write('collaborative', 0);
+        [, $individual] = $write('individual', (int) $removed->id);
+        $contents = fn(int $page): array =>
+            $DB->get_fieldset_select('wiki_versions', 'content', 'pageid = ? ORDER BY version', [$page]);
+        $this->assertSame(['', 'First', 'Second'], $contents($shared));
+        $this->assertSame(['', 'First', 'Second'], $contents($individual));
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed->id]));
+        $this->assertFalse($DB->record_exists('wiki_pages', ['id' => $individual]));
+        $this->assertSame([], $contents($individual));
+        $this->assertTrue($DB->record_exists('wiki_pages', ['id' => $shared]));
+        $this->assertSame(['', 'First', 'Second'], $contents($shared));
+
+        // The door: the history and the list of updated pages, whose rows core draws from the author of each.
+        $this->setUser($kept);
+        $cm = get_coursemodule_from_instance('wiki', $wiki->id);
+        $page = $DB->get_record('wiki_pages', ['id' => $shared], '*', MUST_EXIST);
+        $PAGE = new \moodle_page();
+        $PAGE->set_cm($cm, $course);
+        $history = new \page_wiki_history($wiki, wiki_get_subwiki($page->subwikiid), $cm);
+        $history->set_page($page);
+        $history->set_url();
+        ob_start();
+        try {
+            $history->print_content();
+        } finally {
+            $html = ob_get_clean();
+        }
+        $this->assertStringContainsString(fullname($kept), $html);
+        $this->assertStringContainsString(fullname(guest_user()), $html);
+        $this->assertEquals(guest_user()->id, $page->userid);
+    }
+
+    /**
+     * A file in a file area, by its item.
+     *
+     * @param \context $context The context.
+     * @param string $component The component.
+     * @param string $area The file area.
+     * @param int $itemid The item.
+     * @param int $userid Who uploaded it.
+     * @return int The new id.
+     */
+    private function upload(\context $context, string $component, string $area, int $itemid, int $userid): int {
+        return (int) get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => $component, 'filearea' => $area, 'itemid' => $itemid,
+            'filepath' => '/', 'filename' => 'a.txt', 'userid' => $userid,
+        ], 'x')->get_id();
+    }
+
+    /**
+     * In a workshop the review a removed user gave stays with whoever received it, the work a removed user submitted stays
+     * empty with the reviews kept users gave to it, and a removed teacher's example stays with its text and what the students
+     * practised on it. What others wrote about the removed user goes. Core reads each of them from an author and a reviewer
+     * who exist.
+     */
+    public function test_wash_keeps_the_workshop_work_of_others(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/workshop/locallib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $this->setAdminUser();
+        $course = $generator->create_course();
+        $removed = (int) $generator->create_and_enrol($course, 'editingteacher')->id;
+        $student = (int) $generator->create_and_enrol($course, 'student', ['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $module = $generator->create_module('workshop', ['course' => $course->id]);
+        $context = \context_module::instance($module->cmid);
+        $workshops = $generator->get_plugin_generator('mod_workshop');
+
+        $submit = function (int $author, int $example) use ($context, $module, $workshops): array {
+            $id = (int) $workshops->create_submission($module->id, $author, [
+                'title' => 'Title', 'content' => 'Text', 'feedbackauthor' => 'Comment', 'example' => $example,
+            ]);
+            return [$id, $this->upload($context, 'mod_workshop', 'submission_attachment', $id, $author)];
+        };
+        $review = function (int $submission, int $reviewer, int $weight) use ($context, $DB, $workshops): array {
+            $id = (int) $workshops->create_assessment($submission, $reviewer, [
+                'grade' => 80, 'gradinggrade' => 90, 'weight' => $weight, 'feedbackauthor' => 'To the author',
+                'feedbackreviewer' => 'To the reviewer',
+            ]);
+            $grade = (int) $DB->insert_record('workshop_grades', (object) [
+                'assessmentid' => $id, 'strategy' => 'accumulative', 'dimensionid' => 1, 'grade' => 8, 'peercomment' => 'Aspect',
+            ]);
+            return [$id, $grade, $this->upload($context, 'mod_workshop', 'overallfeedback_attachment', $id, $reviewer)];
+        };
+        [$theirs, $theirfile] = $submit($removed, 0);
+        [$own, $ownfile] = $submit($student, 0);
+        [$example, $examplefile] = $submit($removed, 1);
+        $given = $review($own, $removed, 1);
+        $unweighted = $review($own, $removed, 0);
+        $received = $review($theirs, $student, 1);
+        $reference = $review($example, $removed, 1);
+        $practice = $review($example, $student, 0);
+        $theirpractice = $review($example, $removed, 0);
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $guest = guest_user()->id;
+        $deleted = get_string('privacy:request:delete:content', 'mod_workshop');
+        $work = fn(int $id): array => array_values((array) $DB->get_record(
+            'workshop_submissions',
+            ['id' => $id],
+            'authorid, title, content, feedbackauthor'
+        ));
+        $title = get_string('privacy:request:delete:title', 'mod_workshop');
+        $this->assertSame([$guest, $title, $deleted, null], $work($theirs));
+        $this->assertSame([(string) $student, 'Title', 'Text', 'Comment'], $work($own));
+        $this->assertSame([$guest, 'Title', 'Text', 'Comment'], $work($example));
+        $file = fn(int $id): bool => $DB->record_exists('files', ['id' => $id]);
+        $this->assertSame([false, true, true], array_map($file, [$theirfile, $ownfile, $examplefile]));
+
+        $state = function (array $review) use ($DB, $file): array {
+            [$id, $grade, $upload] = $review;
+            $row = $DB->get_record('workshop_assessments', ['id' => $id], '*', MUST_EXIST);
+            return [
+                $row->reviewerid, (int) $row->grade, $row->feedbackauthor, $row->feedbackreviewer,
+                $DB->get_field('workshop_grades', 'peercomment', ['id' => $grade], MUST_EXIST), $file($upload),
+            ];
+        };
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($given));
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($unweighted));
+        $this->assertSame([(string) $student, 80, null, 'To the reviewer', null, false], $state($received));
+        $this->assertSame([$guest, 80, 'To the author', null, 'Aspect', true], $state($reference));
+        $this->assertSame([(string) $student, 80, 'To the author', 'To the reviewer', 'Aspect', true], $state($practice));
+        // The removed user's own practice was for nobody else.
+        $this->assertFalse($DB->record_exists('workshop_assessments', ['id' => $theirpractice[0]]));
+        $this->assertFalse($DB->record_exists('workshop_grades', ['id' => $theirpractice[1]]));
+        $this->assertFalse($file($theirpractice[2]));
+
+        // The door: core's own readings of the workshop.
+        $workshop = new \workshop(
+            $DB->get_record('workshop', ['id' => $module->id]),
+            get_coursemodule_from_instance('workshop', $module->id),
+            $course
+        );
+        $this->assertEqualsCanonicalizing([$given[0], $unweighted[0]], array_keys($workshop->get_assessments_of_submission($own)));
+        $this->assertSame([$received[0]], array_keys($workshop->get_assessments_by_reviewer($student)));
+        $this->assertEqualsCanonicalizing([$theirs, $own], array_keys($workshop->get_submissions()));
+    }
+
+    /**
+     * The files a removed teacher uploaded to a course that is kept stay, though the check against the data finds nothing
+     * against the field. The files of the removed user go with what they belong to: the account, an assignment submission, an
+     * individual wiki and an attempt at a question; a team's and a kept user's stay, whoever uploaded them.
+     */
+    public function test_wash_keeps_the_files_a_removed_user_uploaded_for_others(): void {
+        global $DB;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = (int) $generator->create_user()->id;
+        $student = (int) $generator->create_user(['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $context = \context_course::instance($course->id);
+        $module = fn(string $name): int => (int) $generator->create_module($name, ['course' => $course->id])->id;
+        [$first, $second, $wiki] = [$module('assign'), $module('assign'), $module('wiki')];
+
+        $submit = fn(int $assignment, int $userid, int $group): int => (int) $DB->insert_record('assign_submission', (object) [
+            'assignment' => $assignment, 'userid' => $userid, 'groupid' => $group, 'status' => 'submitted',
+        ]);
+        $subwiki = fn(int $userid): int => (int) $DB->insert_record('wiki_subwikis', (object) [
+            'wikiid' => $wiki, 'groupid' => 0, 'userid' => $userid,
+        ]);
+        $step = function (int $userid) use ($DB): int {
+            $usage = (int) $DB->insert_record('question_usages', (object) [
+                'contextid' => SYSCONTEXTID, 'component' => 'mod_other', 'preferredbehaviour' => 'deferredfeedback',
+            ]);
+            return $this->question_attempt($usage, 1, [$userid])['question_attempt_steps'][0];
+        };
+        $areas = [
+            ['assignsubmission_file', 'submission_files', fn(int $userid) => $submit($first, $userid, 0)],
+            ['assignsubmission_onlinetext', 'submissions_onlinetext', fn(int $userid) => $submit($second, $userid, 0)],
+            ['mod_wiki', 'attachments', $subwiki],
+            ['question', 'response_attachments', $step],
+        ];
+        $kept = [
+            'course material' => $this->upload($context, 'mod_folder', 'content', 0, $removed),
+            'submission of a team' =>
+                $this->upload($context, 'assignsubmission_file', 'submission_files', $submit($first, 0, 1), $removed),
+            'shared wiki' => $this->upload($context, 'mod_wiki', 'attachments', $subwiki(0), $removed),
+        ];
+        $gone = ['private file' => $this->upload(\context_user::instance($removed), 'user', 'private', 0, $removed)];
+        foreach ($areas as [$component, $area, $item]) {
+            $kept[$component] = $this->upload($context, $component, $area, $item($student), $removed);
+            $gone[$component] = $this->upload($context, $component, $area, $item($removed), $removed);
+        }
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('files', ['id' => $id]), "{$what}, kept");
+        }
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('files', ['id' => $id]), "{$what}, gone");
+        }
+    }
+
+    /**
+     * An RSS feed a removed user added stays where a block that is left shows it, shared or not, as only a manager may share
+     * one; so does a shared one, which others may pick. The rest of the user's go, those of the user's own dashboard included.
+     */
+    public function test_wash_keeps_the_rss_feeds_that_others_see(): void {
+        global $DB;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = (int) $generator->create_user(['username' => 'stayshere'])->id;
+        set_config('keepusernames', 'stayshere', 'cleaner_delete_users');
+        $feed = fn(int $userid, int $shared = 0): int => (int) $DB->insert_record('block_rss_client', (object) [
+            'userid' => $userid, 'title' => 'News', 'preferredtitle' => '', 'description' => '', 'shared' => $shared,
+            'url' => 'https://news.example.com/feed.xml',
+        ]);
+        $show = function (\core\context $context, array|string|null $feeds, string $block = 'rss_client') use ($DB): void {
+            $config = is_null($feeds) ? '' : base64_encode(serialize((object) ['title' => 'News', 'rssid' => $feeds]));
+            $DB->insert_record('block_instances', (object) [
+                'blockname' => $block, 'parentcontextid' => $context->id, 'showinsubcontexts' => 0, 'pagetypepattern' => '*',
+                'defaultregion' => 'side-pre', 'defaultweight' => 0, 'configdata' => $config,
+                'timecreated' => time(), 'timemodified' => time(),
+            ]);
+        };
+        $course = \core\context\course::instance($generator->create_course()->id);
+
+        $kept = [
+            'shared, on no block' => $feed($removed, 1),
+            'private, on a block of a course' => $feed($removed),
+            'private, the second one of the same block' => $feed($removed),
+            'private, the only one of a block, stored without a list' => $feed($removed),
+            'private, on the dashboard of a kept user' => $feed($removed),
+            'of a kept user, on no block' => $feed($user),
+        ];
+        [, $first, $second, $single, $dashboard] = array_values($kept);
+        $gone = [
+            'private, on no block' => $feed($removed),
+            'private, on the dashboard of the removed user' => $feed($removed),
+            'private, its id in a block of another kind' => $feed($removed),
+        ];
+        [, $own, $other] = array_values($gone);
+        $show($course, [(string) $first, (string) $second]);
+        $show($course, (string) $single);
+        $show($course, null);
+        $show($course, [(string) $other], 'html');
+        $show(\core\context\user::instance($user), [(string) $dashboard]);
+        $show(\core\context\user::instance($removed), [(string) $own]);
+
+        $this->run_wash_of('delete_users');
+
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('block_rss_client', ['id' => $id]), "{$what}, kept");
+        }
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('block_rss_client', ['id' => $id]), "{$what}, gone");
+        }
+    }
+
+    /**
+     * The calendar events and the calendar feeds of a removed course go beside the personal ones, which core stores with
+     * course 0; those stay, and so do a kept course's.
+     */
+    public function test_calendar_of_a_removed_course_goes_beside_personal_rows(): void {
+        global $DB;
+        $user = (int) $this->getDataGenerator()->create_user()->id;
+        $removed = (int) $this->getDataGenerator()->create_course()->id;
+        $course = (int) $this->getDataGenerator()->create_course()->id;
+        $write = fn(int $courseid, string $type) => [
+            'event' => $this->calendar_event(['courseid' => $courseid, 'userid' => $user, 'eventtype' => $type]),
+            'event_subscriptions' => (int) $DB->insert_record('event_subscriptions', (object) [
+                'url' => 'https://calendar.example.com/feed.ics', 'courseid' => $courseid, 'userid' => $user,
+                'eventtype' => $type, 'name' => 'Feed',
+            ]),
+        ];
+        $kept = [$write(0, 'user'), $write($course, 'course')];
+        $gone = $write($removed, 'course');
+
+        $this->discover_core(['course', 'event', 'event_subscriptions'], 'course');
+        $DB->delete_records('course', ['id' => $removed]);
+        $this->sweep(self::PORTABLE);
+
+        foreach ($gone as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), "{$table} of the removed course");
+        }
+        foreach ($kept as $rows) {
+            foreach ($rows as $table => $id) {
+                $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+            }
         }
     }
 
@@ -994,8 +1752,8 @@ final class cascade_delete_test extends advanced_testcase {
         cascadeprobe::$table = 'dctest_pa';
         cascadeprobe::$id = 0;
         $fields = [
-            'data_content' => 'recordid', 'question_attempt_step_data' => 'attemptstepid',
-            'scorm_scoes_value' => 'attemptid', 'workshop_grades' => 'assessmentid',
+            'data_content' => 'recordid', 'forum_posts' => 'discussion', 'scorm_scoes_value' => 'attemptid',
+            'workshop_grades' => 'assessmentid',
         ];
         $reached = [];
         $this->run_probe_wash(function () use ($fields, &$reached): void {
