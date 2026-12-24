@@ -138,9 +138,10 @@ class schema_add_cascade_delete extends clean {
     /**
      * References to what a user wrote or received that the name rule misses, as [parent][child] => fields.
      *
-     * The userid fields in it have a name the rule knows, but core leaves them at 0 in the rows of a team, of a
-     * collaborative wiki or of a guest: as a guess, enough of those rows would have the reference refused and the text of
-     * every removed user kept.
+     * The userid fields in it have a name the rule knows, but core leaves them at 0 or NULL in the rows of a team, a
+     * collaborative wiki, a guest or a group's override: as a guess, enough of those rows would have the reference refused
+     * and the text of every removed user kept. cascade_core_schema_test fails on a nullable one of core until somebody
+     * decides on it.
      *
      * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
      * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
@@ -149,6 +150,10 @@ class schema_add_cascade_delete extends clean {
     protected const CONTENT_REFERENCES = [
         'user' => [
             'assign_submission' => ['userid'],
+            'assign_overrides' => ['userid'],
+            'lesson_overrides' => ['userid'],
+            'quiz_overrides' => ['userid'],
+            'question_attempt_steps' => ['userid'],
             'wiki_subwikis' => ['userid'],
             'feedback_completed' => ['userid'],
             'feedback_completedtmp' => ['userid'],
@@ -369,8 +374,8 @@ class schema_add_cascade_delete extends clean {
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
-     * A row whose field is NULL or 0 (a group override's userid) names no parent: it counts as a mismatch and is never
-     * deleted. The same check runs on every database; a statement the database refuses throws to the caller.
+     * A row whose field is NULL or 0 (the userid of a file nobody uploaded) names no parent: it counts as a mismatch and is
+     * never deleted. The same check runs on every database; a statement the database refuses throws to the caller.
      *
      * A content reference is known, not guessed: it is accepted whatever the data says, and its orphans are deleted
      * whatever their share.

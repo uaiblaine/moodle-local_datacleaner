@@ -36,6 +36,8 @@ no longer reach the servers of a file it deletes.
 - Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
   rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
   such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
+- Their quiz, assignment and lesson overrides, with the reason a teacher wrote, go too where some overrides are a group's,
+  and their quiz answers where some steps name no user: one such row in a small table kept them all.
 - A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
   others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
 - The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration

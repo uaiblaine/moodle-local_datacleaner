@@ -974,6 +974,51 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
+     * The overrides of a removed user, with the reason a teacher wrote, and the steps of the user's quiz attempts go beside
+     * one row that names nobody in a small table (a group's override); that row and those of a kept user stay.
+     *
+     * @param string $table The table.
+     * @param array $fields The other fields a row needs; %d in a text is the row's number.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('nullable_user_reference_provider')]
+    public function test_rows_of_a_removed_user_go_beside_one_that_names_nobody(string $table, array $fields): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
+        $ids = [];
+        foreach (['kept' => $user->id, 'nobody' => null, 'removed' => $removed->id] as $who => $userid) {
+            $number = count($ids) + 1;
+            $row = array_map(fn($value) => is_string($value) ? sprintf($value, $number) : $value, $fields);
+            $ids[$who] = (int) $DB->insert_record($table, (object) (['userid' => $userid] + $row));
+        }
+        $this->assertNull($DB->get_field($table, 'userid', ['id' => $ids['nobody']], MUST_EXIST));
+
+        $this->discover_core(['user', $table], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
+        $this->sweep(self::PORTABLE);
+
+        $this->assertFalse($DB->record_exists($table, ['id' => $ids['removed']]));
+        $this->assertTrue($DB->record_exists($table, ['id' => $ids['kept']]));
+        $this->assertTrue($DB->record_exists($table, ['id' => $ids['nobody']]));
+    }
+
+    /**
+     * Core's user references that are NULL in the rows of a group or of nobody.
+     *
+     * @return array
+     */
+    public static function nullable_user_reference_provider(): array {
+        return [
+            'quiz override' => ['quiz_overrides', ['quiz' => 1, 'reason' => 'medical']],
+            'assignment override' => ['assign_overrides', ['assignid' => 1, 'reason' => 'medical']],
+            'lesson override' => ['lesson_overrides', ['lessonid' => 1, 'reason' => 'medical']],
+            'question attempt step' => ['question_attempt_steps', [
+                'questionattemptid' => 1, 'sequencenumber' => '%d', 'state' => 'complete', 'timecreated' => 1,
+            ]],
+        ];
+    }
+
+    /**
      * The check of a guessed reference deletes the rows that name a parent that is gone and keeps those whose field is
      * NULL or 0, under the threshold and with a threshold of 0; the reference still takes the rows of a deleted parent,
      * through the foreign key on PostgreSQL and the sweep elsewhere.

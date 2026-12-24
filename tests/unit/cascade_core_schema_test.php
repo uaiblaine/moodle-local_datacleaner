@@ -55,6 +55,26 @@ final class cascade_core_schema_test extends advanced_testcase {
         'workshop workshopform_rubric_config.workshopid',
     ];
 
+    /**
+     * Fields of core named after the user that may be NULL and stay guesses, each with why the check against the data may
+     * refuse it.
+     */
+    private const NULLABLE_GUESSES = [
+        // Core always writes the user.
+        'bigbluebuttonbn_logs.userid',
+        'xapi_states.userid',
+        // The core and cron cleaners empty them.
+        'oauth2_server_client_access_tokens.userid',
+        'task_adhoc.userid',
+        // The files of the courses that are kept: followed for sure, they would go with whoever uploaded them.
+        'files.userid',
+        // No text of the user.
+        'events_queue.userid',
+        'my_pages.userid',
+        // A copy of other tables' text, and no index on the field: a foreign key would read the whole table per deleted user.
+        'search_simpledb_index.userid',
+    ];
+
     /** Fields core declares with a key to the wrong table that the discovery reads by name all the same. */
     private const MISDECLARED = ['course_modules lti_tool_settings.coursemoduleid'];
 
@@ -152,8 +172,25 @@ final class cascade_core_schema_test extends advanced_testcase {
     }
 
     /**
+     * A user reference that may be NULL is refused as a guess once enough rows name nobody, and the rows of every removed
+     * user stay: each of core's is either a known reference or was read and may be refused. One that core adds fails here
+     * until somebody decides on it.
+     */
+    public function test_every_nullable_user_reference_is_decided(): void {
+        $guesses = [];
+        foreach (self::discover() as $reference => $marker) {
+            [$parent, $field] = explode(' ', $reference);
+            [$child, $fieldname] = explode('.', $field);
+            if ($marker === 'X' && $parent === 'user' && !self::$schema->getTable($child)->getField($fieldname)->getNotNull()) {
+                $guesses[] = $field;
+            }
+        }
+        $this->assertEqualsCanonicalizing(self::NULLABLE_GUESSES, $guesses);
+    }
+
+    /**
      * The tables that hold what a user wrote are reached through a field not named after their parent, or through a
-     * userid core leaves at 0 in the rows of a group or a guest; a field that names somebody else's act (who graded, who
+     * userid core leaves empty in the rows of a group or a guest; a field that names somebody else's act (who graded, who
      * created) is not followed.
      */
     public function test_content_references_are_reached(): void {
@@ -171,11 +208,15 @@ final class cascade_core_schema_test extends advanced_testcase {
             'h5pactivity_attempts h5pactivity_attempts_results.attemptid',
             'question_attempt_steps question_attempt_step_data.attemptstepid',
             'scorm_attempt scorm_scoes_value.attemptid',
+            'user assign_overrides.userid',
             'user assign_submission.userid',
             'user badge_manual_award.recipientid',
             'user feedback_completed.userid',
             'user feedback_completedtmp.userid',
+            'user lesson_overrides.userid',
             'user notifications.useridto',
+            'user question_attempt_steps.userid',
+            'user quiz_overrides.userid',
             'user wiki_subwikis.userid',
             'user workshop_assessments.reviewerid',
             'user workshop_submissions.authorid',
