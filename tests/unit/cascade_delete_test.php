@@ -831,7 +831,7 @@ final class cascade_delete_test extends advanced_testcase {
 
     /**
      * What a deleted user wrote goes with the row it hangs off: the essay, the workshop submission and its assessment, the
-     * database entry's text, the quiz answer and the feedback answer. The kept user's stay, and so does a row whose
+     * database entry's text and the feedback answer. The kept user's stay, and so does a row whose
      * reference is 0, on a small table where the check against the data would have refused the reference.
      */
     public function test_deleted_user_loses_the_text_they_wrote(): void {
@@ -860,13 +860,6 @@ final class cascade_delete_test extends advanced_testcase {
             $rows[$whose]['data_content'] = $DB->insert_record('data_content', (object) [
                 'fieldid' => 1, 'recordid' => $record, 'content' => 'x',
             ]);
-            $step = $DB->insert_record('question_attempt_steps', (object) [
-                'questionattemptid' => $user->id, 'sequencenumber' => 0, 'state' => 'complete', 'timecreated' => $now,
-                'userid' => $user->id,
-            ]);
-            $rows[$whose]['question_attempt_step_data'] = $DB->insert_record('question_attempt_step_data', (object) [
-                'attemptstepid' => $step, 'name' => 'answer', 'value' => 'x',
-            ]);
             $completed = $DB->insert_record('feedback_completed', (object) ['feedback' => 1, 'userid' => $user->id]);
             $rows[$whose]['feedback_value'] = $DB->insert_record('feedback_value', (object) [
                 'item' => 0, 'completed' => $completed, 'value' => 'x',
@@ -876,8 +869,7 @@ final class cascade_delete_test extends advanced_testcase {
 
         $this->discover_core([
             'user', 'assign_submission', 'assignsubmission_onlinetext', 'workshop_submissions', 'workshop_assessments',
-            'data_records', 'data_content', 'question_attempt_steps', 'question_attempt_step_data', 'feedback_completed',
-            'feedback_value',
+            'data_records', 'data_content', 'feedback_completed', 'feedback_value',
         ], 'user');
         $DB->delete_records('user', ['id' => $deleted->id]);
         $this->sweep(self::PORTABLE);
@@ -986,11 +978,11 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * The overrides of a removed user, with the reason a teacher wrote, and the steps of the user's quiz attempts go beside
-     * one row that names nobody in a small table (a group's override); that row and those of a kept user stay.
+     * The overrides of a removed user, with the reason a teacher wrote, go beside one row that names nobody in a small table
+     * (a group's override); that row and those of a kept user stay.
      *
      * @param string $table The table.
-     * @param array $fields The other fields a row needs; %d in a text is the row's number.
+     * @param array $fields The other fields a row needs.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('nullable_user_reference_provider')]
     public function test_rows_of_a_removed_user_go_beside_one_that_names_nobody(string $table, array $fields): void {
@@ -999,9 +991,7 @@ final class cascade_delete_test extends advanced_testcase {
         $removed = $this->getDataGenerator()->create_user();
         $ids = [];
         foreach (['kept' => $user->id, 'nobody' => null, 'removed' => $removed->id] as $who => $userid) {
-            $number = count($ids) + 1;
-            $row = array_map(fn($value) => is_string($value) ? sprintf($value, $number) : $value, $fields);
-            $ids[$who] = (int) $DB->insert_record($table, (object) (['userid' => $userid] + $row));
+            $ids[$who] = (int) $DB->insert_record($table, (object) (['userid' => $userid] + $fields));
         }
         $this->assertNull($DB->get_field($table, 'userid', ['id' => $ids['nobody']], MUST_EXIST));
 
@@ -1015,7 +1005,7 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * Core's user references that are NULL in the rows of a group or of nobody.
+     * Core's user references that are NULL in the rows of a group.
      *
      * @return array
      */
@@ -1024,9 +1014,6 @@ final class cascade_delete_test extends advanced_testcase {
             'quiz override' => ['quiz_overrides', ['quiz' => 1, 'reason' => 'medical']],
             'assignment override' => ['assign_overrides', ['assignid' => 1, 'reason' => 'medical']],
             'lesson override' => ['lesson_overrides', ['lessonid' => 1, 'reason' => 'medical']],
-            'question attempt step' => ['question_attempt_steps', [
-                'questionattemptid' => 1, 'sequencenumber' => '%d', 'state' => 'complete', 'timecreated' => 1,
-            ]],
         ];
     }
 
@@ -1103,6 +1090,189 @@ final class cascade_delete_test extends advanced_testcase {
      */
     public static function personal_events_provider(): array {
         return ['a small calendar' => [1], 'few activity dates' => [150]];
+    }
+
+    /**
+     * The feeds a removed user added to a course, a group, a category and the site stay with the events imported from them:
+     * the calendar of everybody who sees such an event reads its feed, and fails without it. The user's own feed goes with
+     * its events, and a kept user's stays.
+     */
+    public function test_wash_keeps_the_feeds_a_removed_user_added_for_others(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/calendar/lib.php');
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = $generator->create_user(['username' => 'stayshere']);
+        $course = (int) $generator->create_course()->id;
+        $group = (int) $generator->create_group(['courseid' => $course])->id;
+        $generator->enrol_user($user->id, $course);
+        set_config('keepusernames', $user->username, 'cleaner_delete_users');
+
+        $import = function (string $type, int $userid, array $owner) use ($DB): array {
+            $owner += ['eventtype' => $type, 'userid' => $userid, 'courseid' => 0, 'groupid' => 0, 'categoryid' => 0];
+            $feed = (int) $DB->insert_record('event_subscriptions', (object) ($owner + [
+                'url' => 'https://calendar.example.com/feed.ics', 'name' => 'Feed',
+            ]));
+            return [$feed, $this->calendar_event(['subscriptionid' => $feed, 'timestart' => time()] + $owner)];
+        };
+        $kept = [
+            'course' => $import('course', $removed, ['courseid' => $course]),
+            'group' => $import('group', $removed, ['courseid' => $course, 'groupid' => $group]),
+            'category' => $import('category', $removed, ['categoryid' => (int) $generator->create_category()->id]),
+            'site' => $import('site', $removed, ['courseid' => SITEID]),
+            'kept user' => $import('user', (int) $user->id, []),
+        ];
+        $gone = $import('user', $removed, []);
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $this->assertFalse($DB->record_exists('event_subscriptions', ['id' => $gone[0]]));
+        $this->assertFalse($DB->record_exists('event', ['id' => $gone[1]]));
+        foreach ($kept as $what => [$feed, $event]) {
+            $this->assertTrue($DB->record_exists('event_subscriptions', ['id' => $feed]), "{$what} feed");
+            $this->assertTrue($DB->record_exists('event', ['id' => $event]), "event of the {$what} feed");
+        }
+
+        // The door of the failure: the calendar of a kept student.
+        $this->setUser($user);
+        $PAGE->set_url('/calendar/view.php');
+        [$view] = calendar_get_view(\calendar_information::create(time(), $course), 'day');
+        $this->assertContains($kept['course'][1], array_map(fn($event) => (int) $event->id, $view->events));
+    }
+
+    /**
+     * Write an attempt at one question with a step per user, each with one value.
+     *
+     * @param int $usage The question usage.
+     * @param int $slot The slot.
+     * @param array $userids Who took each step, the first one started the question.
+     * @return array Ids of the steps and of their values.
+     */
+    private function question_attempt(int $usage, int $slot, array $userids): array {
+        global $DB;
+        $attempt = $DB->insert_record('question_attempts', (object) [
+            'questionusageid' => $usage, 'slot' => $slot, 'behaviour' => 'manualgraded', 'questionid' => 1, 'maxmark' => 1,
+            'minfraction' => 0, 'timemodified' => 1,
+        ]);
+        $ids = ['question_attempt_steps' => [], 'question_attempt_step_data' => []];
+        foreach ($userids as $number => $userid) {
+            $step = (int) $DB->insert_record('question_attempt_steps', (object) [
+                'questionattemptid' => $attempt, 'sequencenumber' => $number, 'state' => 'complete', 'timecreated' => 1,
+                'userid' => $userid,
+            ]);
+            $ids['question_attempt_steps'][] = $step;
+            $ids['question_attempt_step_data'][] = (int) $DB->insert_record('question_attempt_step_data', (object) [
+                'attemptstepid' => $step, 'name' => 'answer', 'value' => 'x',
+            ]);
+        }
+        return $ids;
+    }
+
+    /**
+     * The attempts at questions go with whose they are, not with who acted on them: the marks and comments of a removed
+     * teacher stay in a kept student's attempt, and a removed student's go whole, a kept teacher's mark included. A teacher
+     * who updates an attempt to another version of a question starts it again in the student's attempt.
+     */
+    public function test_wash_removes_the_question_attempts_of_removed_users(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $otherremoved = (int) $generator->create_user()->id;
+        $teacher = (int) $generator->create_user(['username' => 'keptteacher'])->id;
+        $student = (int) $generator->create_user(['username' => 'keptstudent'])->id;
+        set_config('keepusernames', 'keptteacher,keptstudent', 'cleaner_delete_users');
+        $quiz = (int) $generator->create_module('quiz', ['course' => $generator->create_course()->id])->id;
+        $usage = fn(string $component) => (int) $DB->insert_record('question_usages', (object) [
+            'contextid' => SYSCONTEXTID, 'component' => $component, 'preferredbehaviour' => 'deferredfeedback',
+        ]);
+        $quizattempt = function (int $userid) use ($DB, $quiz, $usage): int {
+            $id = $usage('mod_quiz');
+            $DB->insert_record('quiz_attempts', (object) [
+                'quiz' => $quiz, 'userid' => $userid, 'attempt' => 1, 'uniqueid' => $id, 'layout' => '1,0',
+            ]);
+            return $id;
+        };
+
+        $own = $quizattempt($student);
+        $kept = [
+            'marked by a removed teacher' => $this->question_attempt($own, 1, [$student, $student, $removed]),
+            'started again by a removed teacher' => $this->question_attempt($own, 2, [$removed, $student]),
+            'of another component, marked by a removed teacher' =>
+                $this->question_attempt($usage('mod_other'), 1, [$student, $removed]),
+            'started by nobody' => $this->question_attempt($usage('mod_other'), 1, [null, $removed]),
+        ];
+        $theirs = $quizattempt($removed);
+        $gone = [
+            'marked by a kept teacher' => $this->question_attempt($theirs, 1, [$removed, $removed, $teacher]),
+            'started again by a kept teacher' => $this->question_attempt($quizattempt($otherremoved), 1, [$teacher, $otherremoved]),
+            'of another component' => $this->question_attempt($usage('mod_other'), 1, [$removed, $teacher]),
+        ];
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertSame([$student, $teacher], array_map('intval', $DB->get_fieldset_select(
+            'user',
+            'id',
+            'id IN (?, ?, ?, ?) ORDER BY username',
+            [$removed, $otherremoved, $student, $teacher]
+        )));
+        foreach ([[$kept, true], [$gone, false]] as [$attempts, $stays]) {
+            foreach ($attempts as $what => $tables) {
+                foreach ($tables as $table => $ids) {
+                    [$sql, $params] = $DB->get_in_or_equal($ids);
+                    $found = $DB->count_records_select($table, "id {$sql}", $params);
+                    $this->assertSame($stays ? count($ids) : 0, $found, "{$table} {$what}");
+                }
+            }
+        }
+    }
+
+    /**
+     * What a removed teacher made for a course that is kept, or for the site, stays, though the check against the data finds
+     * nothing against the field: a scale with the grade item and the grade that use it, a tag, a monitor rule and a preset.
+     */
+    public function test_what_a_removed_user_made_for_others_stays(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $student = $generator->create_user();
+        $course = (int) $generator->create_course()->id;
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $scale = (int) $generator->create_scale(['courseid' => $course, 'userid' => $removed])->id;
+        $item = (int) $generator->create_grade_item(['courseid' => $course, 'scaleid' => $scale])->id;
+        $tag = (int) $generator->create_tag(['name' => 'algebra', 'userid' => $removed, 'isstandard' => 1])->id;
+        $kept = [
+            'scale' => $scale,
+            'grade_items' => $item,
+            'grade_grades' => (int) $DB->insert_record('grade_grades', (object) ['itemid' => $item, 'userid' => $student->id]),
+            'tag' => $tag,
+            'tag_instance' => (int) $DB->insert_record('tag_instance', (object) [
+                'tagid' => $tag, 'component' => 'core', 'itemtype' => 'course', 'itemid' => $course,
+                'contextid' => \context_course::instance($course)->id, 'timecreated' => 1, 'timemodified' => 1,
+            ]),
+            'tool_monitor_rules' => (int) $DB->insert_record('tool_monitor_rules', (object) [
+                'descriptionformat' => 1, 'name' => 'Rule', 'userid' => $removed, 'courseid' => $course,
+                'plugin' => 'core', 'eventname' => '\\core\\event\\course_viewed', 'template' => 'x', 'templateformat' => 1,
+                'frequency' => 1, 'timewindow' => 60, 'timemodified' => 1, 'timecreated' => 1,
+            ]),
+            'adminpresets' => (int) $DB->insert_record('adminpresets', (object) [
+                'userid' => $removed, 'name' => 'Preset', 'site' => 'x', 'author' => 'x', 'moodleversion' => 'x',
+                'moodlerelease' => 'x', 'timecreated' => 1,
+            ]),
+        ];
+        $grade = (int) $DB->insert_record('grade_grades', (object) ['itemid' => $item, 'userid' => $removed]);
+
+        $this->discover_core(['user', ...array_keys($kept)], 'user');
+        $DB->delete_records('user', ['id' => $removed]);
+        $this->sweep(self::PORTABLE);
+
+        // The control: the removed user's own grade goes.
+        $this->assertFalse($DB->record_exists('grade_grades', ['id' => $grade]));
+        foreach ($kept as $table => $id) {
+            $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+        }
     }
 
     /**
@@ -1216,8 +1386,8 @@ final class cascade_delete_test extends advanced_testcase {
         cascadeprobe::$table = 'dctest_pa';
         cascadeprobe::$id = 0;
         $fields = [
-            'data_content' => 'recordid', 'question_attempt_step_data' => 'attemptstepid',
-            'scorm_scoes_value' => 'attemptid', 'workshop_grades' => 'assessmentid',
+            'data_content' => 'recordid', 'forum_posts' => 'discussion', 'scorm_scoes_value' => 'attemptid',
+            'workshop_grades' => 'assessmentid',
         ];
         $reached = [];
         $this->run_probe_wash(function () use ($fields, &$reached): void {

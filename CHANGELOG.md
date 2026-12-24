@@ -36,8 +36,14 @@ no longer reach the servers of a file it deletes.
 - Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
   rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
   such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
-- Their quiz, assignment and lesson overrides, with the reason a teacher wrote, go too where some overrides are a group's,
-  and their quiz answers where some steps name no user: one such row in a small table kept them all.
+- Their quiz, assignment and lesson overrides, with the reason a teacher wrote, go too where some overrides are a group's:
+  one such row in a small table kept them all.
+- Their attempts at quiz questions go whole, with the marks and comments of teachers who are kept. Removing a teacher no
+  longer deletes the marks and comments that teacher gave to students who are kept: those essays showed as not yet marked.
+- Removing a teacher no longer deletes the calendar feeds that teacher added to a course, a group, a category or the site.
+  The calendar failed for everybody who saw an event of such a feed. A removed user's personal feeds still go.
+- Nor does it delete the scales that user made, with the grade items and grades that use them, the tags, the admin presets
+  and the event monitor rules, on a site where the check of the guess accepted the field.
 - Their personal calendar events (name, description and location) and the dates of their own overrides and extensions go
   too. Core stores the dates of activities with user 0, so nearly every site refused the reference and kept them all; a site
   with few such dates accepted it and lost the course, group, category and site events a removed user had created.

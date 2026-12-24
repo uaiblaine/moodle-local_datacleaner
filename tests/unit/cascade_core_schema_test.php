@@ -80,10 +80,6 @@ final class cascade_core_schema_test extends advanced_testcase {
      * rows and that stay guesses, each with why the check against the data may refuse it.
      */
     private const ZERO_GUESSES = [
-        // Nobody for the scales core installs, else who created it: followed for sure, a scale of a course that is kept would
-        // go with its author.
-        'scale.userid',
-        'scale_history.userid',
         // Core always writes 0: a personal instance belongs to the user's context and goes with it.
         'repository_instances.userid',
         // The site's own login: the users cleaner empties the table.
@@ -100,11 +96,8 @@ final class cascade_core_schema_test extends advanced_testcase {
         'stats_user_weekly.userid',
         'task_log.userid',
         'upgrade_log.userid',
-        // Shared by everybody, or made by the installation: the field names who created it.
-        'adminpresets.userid',
-        'adminpresets_app.userid',
+        // The only user who may follow the link; 0 for a public one.
         'shortlink.userid',
-        'tag.userid',
         // Core's own sender is -10 or -20. The receiver of a notification is a known reference.
         'message.useridfrom',
         'message_read.useridfrom',
@@ -123,7 +116,7 @@ final class cascade_core_schema_test extends advanced_testcase {
         'competency_plan.userid', 'competency_usercomp.userid', 'competency_usercompcourse.userid',
         'competency_usercompplan.userid', 'competency_userevidence.userid', 'course_completion_crit_compl.userid',
         'course_completions.userid', 'course_modules_completion.userid', 'course_modules_viewed.userid', 'data_records.userid',
-        'enrol_flatfile.userid', 'enrol_lti_users.userid', 'enrol_paypal.userid', 'event_subscriptions.userid',
+        'enrol_flatfile.userid', 'enrol_lti_users.userid', 'enrol_paypal.userid',
         'external_services_users.userid', 'external_tokens.userid', 'favourite.userid', 'forum_digests.userid',
         'forum_discussion_subs.userid', 'forum_discussions.userid', 'forum_grades.userid', 'forum_posts.userid',
         'forum_queue.userid', 'forum_read.userid', 'forum_subscriptions.userid', 'forum_track_prefs.userid',
@@ -138,7 +131,7 @@ final class cascade_core_schema_test extends advanced_testcase {
         'quiz_attempts.userid', 'quiz_grades.userid', 'rating.userid', 'rest_api_tokens.userid', 'role_assignments.userid',
         'scorm_aicc_session.userid', 'scorm_attempt.userid', 'tiny_autosave.userid', 'tool_cohortroles.userid',
         'tool_dataprivacy_request.userid', 'tool_mfa.userid', 'tool_mfa_auth.userid', 'tool_mfa_secrets.userid',
-        'tool_monitor_history.userid', 'tool_monitor_rules.userid', 'tool_monitor_subscriptions.userid',
+        'tool_monitor_history.userid', 'tool_monitor_subscriptions.userid',
         'tool_policy_acceptances.userid', 'user_devices.userid', 'user_enrolments.userid', 'user_info_data.userid',
         'user_lastaccess.userid', 'user_password_history.userid', 'user_password_resets.userid', 'user_preferences.userid',
         'user_private_key.userid', 'wiki_locks.userid', 'wiki_pages.userid', 'wiki_versions.userid',
@@ -274,9 +267,16 @@ final class cascade_core_schema_test extends advanced_testcase {
         $this->assertEqualsCanonicalizing([...self::ZERO_GUESSES, ...self::NAMED_GUESSES], $guesses);
         $this->assertSame([], array_intersect(self::ZERO_GUESSES, self::NAMED_GUESSES));
 
-        // The control: a calendar event holds 0 for the date of an activity and its creator for a course's, so it is neither
-        // a guess nor a known reference of the user; the cleaner of the users deletes the personal ones.
-        $this->assertArrayNotHasKey('user event.userid', self::discover());
+        // A field that names whose act made a row of others is neither a guess nor a known reference; the cleaner of the
+        // users deletes the calendar rows and the question attempts that are a user's own.
+        $acts = [
+            'event', 'event_subscriptions', 'question_attempt_steps', 'scale', 'scale_history', 'tag', 'adminpresets',
+            'adminpresets_app', 'tool_monitor_rules',
+        ];
+        foreach ($acts as $table) {
+            $this->assertNotNull(self::$schema->getTable($table)?->getField('userid'), $table);
+            $this->assertArrayNotHasKey("user {$table}.userid", self::discover());
+        }
         $this->assertSame('C', self::discover()['course event.courseid'] ?? null);
         $this->assertSame('C', self::discover()['course event_subscriptions.courseid'] ?? null);
     }
@@ -299,7 +299,6 @@ final class cascade_core_schema_test extends advanced_testcase {
             'forum_discussions forum_posts.discussion',
             'grade_items grade_grades.itemid',
             'h5pactivity_attempts h5pactivity_attempts_results.attemptid',
-            'question_attempt_steps question_attempt_step_data.attemptstepid',
             'scorm_attempt scorm_scoes_value.attemptid',
             'user assign_overrides.userid',
             'user assign_submission.userid',
@@ -308,7 +307,6 @@ final class cascade_core_schema_test extends advanced_testcase {
             'user feedback_completedtmp.userid',
             'user lesson_overrides.userid',
             'user notifications.useridto',
-            'user question_attempt_steps.userid',
             'user quiz_overrides.userid',
             'user wiki_subwikis.userid',
             'user workshop_assessments.reviewerid',

@@ -98,12 +98,22 @@ class schema_add_cascade_delete extends clean {
      * read, {@see is_declared_elsewhere()}), and only core's are listed: cascade_core_schema_test fails on a field
      * core adds until somebody decides on it.
      *
-     * event.userid does name a user, and not always the owner: it is who created an event of a course, a group, a category
-     * or the site, which stays when that person goes, and 0 for the dates of an activity. The users cleaner deletes the
-     * events that are a user's alone.
+     * The fields under user do name a user, but only whose act made the row (who added, created or marked), and the row
+     * belongs to a course, to the site or to somebody else: it stays when that person goes. The users cleaner deletes the
+     * calendar events, the calendar feeds and the question attempts that are a removed user's own.
      */
     protected const NOT_FOREIGN_KEYS = [
-        'user' => ['event' => ['userid' => 1]],
+        'user' => [
+            'event' => ['userid' => 1],
+            'event_subscriptions' => ['userid' => 1],
+            'question_attempt_steps' => ['userid' => 1],
+            'scale' => ['userid' => 1],
+            'scale_history' => ['userid' => 1],
+            'tag' => ['userid' => 1],
+            'adminpresets' => ['userid' => 1],
+            'adminpresets_app' => ['userid' => 1],
+            'tool_monitor_rules' => ['userid' => 1],
+        ],
         'grade_grades' => [
             'competency_usercomp' => ['grade' => 1],
             'competency_usercompcourse' => ['grade' => 1],
@@ -158,7 +168,6 @@ class schema_add_cascade_delete extends clean {
             'assign_overrides' => ['userid'],
             'lesson_overrides' => ['userid'],
             'quiz_overrides' => ['userid'],
-            'question_attempt_steps' => ['userid'],
             'wiki_subwikis' => ['userid'],
             'feedback_completed' => ['userid'],
             'feedback_completedtmp' => ['userid'],
@@ -171,7 +180,6 @@ class schema_add_cascade_delete extends clean {
             'event' => ['courseid'],
             'event_subscriptions' => ['courseid'],
         ],
-        'question_attempt_steps' => ['question_attempt_step_data' => ['attemptstepid']],
         'grade_items' => ['grade_grades' => ['itemid']],
         'data_records' => ['data_content' => ['recordid']],
         'feedback_item' => ['feedback_value' => ['item'], 'feedback_valuetmp' => ['item']],

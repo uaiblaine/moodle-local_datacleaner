@@ -47,9 +47,10 @@ final class clean_test extends \advanced_testcase {
     }
 
     /**
-     * A personal calendar event left by an earlier wash goes though no user is left to remove; a dry run keeps it.
+     * A personal calendar event, a personal feed and an attempt at a question left by an earlier wash go though no user is
+     * left to remove; a dry run keeps them.
      */
-    public function test_events_of_users_removed_earlier_go(): void {
+    public function test_rows_of_users_removed_earlier_go(): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
         set_config('keepusernames', $user->username, 'cleaner_delete_users');
@@ -57,19 +58,46 @@ final class clean_test extends \advanced_testcase {
             'name' => 'Clinic', 'description' => '', 'modulename' => '', 'eventtype' => 'user', 'uuid' => '',
             'userid' => $userid,
         ]);
-        $leftover = $event(999999999);
-        $kept = $event((int) $user->id);
+        $feed = fn(int $userid) => (int) $DB->insert_record('event_subscriptions', (object) [
+            'url' => 'https://calendar.example.com/feed.ics', 'userid' => $userid, 'eventtype' => 'user', 'name' => 'Feed',
+        ]);
+        $step = function (int $userid) use ($DB): int {
+            $usage = $DB->insert_record('question_usages', (object) [
+                'contextid' => SYSCONTEXTID, 'component' => 'mod_quiz', 'preferredbehaviour' => 'deferredfeedback',
+            ]);
+            $attempt = $DB->insert_record('question_attempts', (object) [
+                'questionusageid' => $usage, 'slot' => 1, 'behaviour' => 'manualgraded', 'questionid' => 1, 'maxmark' => 1,
+                'minfraction' => 0, 'timemodified' => 1,
+            ]);
+            return (int) $DB->insert_record('question_attempt_steps', (object) [
+                'questionattemptid' => $attempt, 'sequencenumber' => 0, 'state' => 'todo', 'timecreated' => 1,
+                'userid' => $userid,
+            ]);
+        };
+        $write = fn(int $userid) => [
+            'event' => $event($userid), 'event_subscriptions' => $feed($userid), 'question_attempt_steps' => $step($userid),
+        ];
+        $leftover = $write(999999999);
+        $kept = $write((int) $user->id);
 
         new clean(['dryrun' => true]);
         $this->assertStringContainsString('No users to delete.', $this->execute());
-        $this->assertTrue($DB->record_exists('event', ['id' => $leftover]));
+        foreach ($leftover as $table => $id) {
+            $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+        }
 
         new clean(['dryrun' => false]);
         $output = $this->execute();
         $this->assertStringContainsString('No users to delete.', $output);
         $this->assertStringContainsString('Deleted 1 personal calendar events of removed users.', $output);
-        $this->assertFalse($DB->record_exists('event', ['id' => $leftover]));
-        $this->assertTrue($DB->record_exists('event', ['id' => $kept]));
+        $this->assertStringContainsString('Deleted 1 personal calendar feeds of removed users.', $output);
+        $this->assertStringContainsString('Deleted 1 steps of the question attempts of removed users.', $output);
+        foreach ($leftover as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), $table);
+        }
+        foreach ($kept as $table => $id) {
+            $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+        }
     }
 
     /**
