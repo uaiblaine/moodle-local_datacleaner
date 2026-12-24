@@ -44,6 +44,7 @@
         <directory suffix="_test.php">cleaner/courses/tests</directory>
         <directory suffix="_test.php">cleaner/cron/tests</directory>
         <directory suffix="_test.php">cleaner/custom_sql_post/tests</directory>
+        <directory suffix="_test.php">cleaner/delete_users/tests</directory>
         <directory suffix="_test.php">cleaner/email/tests</directory>
         <directory suffix="_test.php">cleaner/environment_matrix/tests</directory>
         <directory suffix="_test.php">cleaner/grades/tests</directory>
@@ -67,6 +68,8 @@
         <exclude>cleaner/cron/tests/fixtures</exclude>
         <exclude>cleaner/custom_sql_post/tests/classes</exclude>
         <exclude>cleaner/custom_sql_post/tests/fixtures</exclude>
+        <exclude>cleaner/delete_users/tests/classes</exclude>
+        <exclude>cleaner/delete_users/tests/fixtures</exclude>
         <exclude>cleaner/email/tests/classes</exclude>
         <exclude>cleaner/email/tests/fixtures</exclude>
         <exclude>cleaner/environment_matrix/tests/classes</exclude>
@@ -98,6 +101,7 @@
       <directory suffix="_test.php">cleaner/courses/tests</directory>
       <directory suffix="_test.php">cleaner/cron/tests</directory>
       <directory suffix="_test.php">cleaner/custom_sql_post/tests</directory>
+      <directory suffix="_test.php">cleaner/delete_users/tests</directory>
       <directory suffix="_test.php">cleaner/email/tests</directory>
       <directory suffix="_test.php">cleaner/environment_matrix/tests</directory>
       <directory suffix="_test.php">cleaner/grades/tests</directory>

@@ -319,7 +319,10 @@ H5P results. The summary of each quiz answer (`question_attempts.responsesummary
 known and not guessed, so the check below does not apply to it; the user of an assignment submission, a wiki, a
 feedback answer, a step of a quiz answer and a quiz, assignment or lesson override (with the reason a teacher wrote) is in
 it too, because core stores none for a team, a collaborative wiki, a guest or a group's override, and enough of those would
-fail the check. Each guess is checked against the data first: a
+fail the check. The calendar events and feeds of a course are in it as well: a personal one has no course. A calendar event is
+never taken for its user's: "Remove users" itself deletes, on every run, the ones that belong to nobody but a user who is
+gone (the personal events, and the dates of the user's own overrides and extensions), and the events that user created for a
+course, a group, a category or the site stay. Each guess is checked against the data first: a
 field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
 "Mismatch threshold" setting), and the rows of an accepted one that name a row already gone are deleted. On PostgreSQL
 the accepted references become `ON DELETE CASCADE` foreign keys for the length of the wash, dropped again when it ends.

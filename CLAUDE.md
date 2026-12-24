@@ -109,7 +109,9 @@ FORK.md                       branch model, sync procedure, patch ledger
   `secure-by-design` first.
 - **Cascade discovery guesses by field name** (`schema_add_cascade_delete`): a wrong guess deletes rows of kept courses.
   A field declared as a key elsewhere is skipped, an undeclared false one goes in `NOT_FOREIGN_KEYS`, and a reference to
-  users' text the names miss, or whose `userid` core leaves at 0 or NULL (a team, a guest, a group's override), in `CONTENT_REFERENCES`: never "every declared key", which would cascade through
+  users' text the names miss, or that core leaves at 0 or NULL (a team, a guest, a group's override, the course of a personal
+  event), in `CONTENT_REFERENCES`. `event.userid` is only a creator: the users cleaner deletes the personal events itself.
+  Never "every declared key", which would cascade through
   `createdby` and `categoryid`. `cascade_core_schema_test` replays the rule over core and `credential_columns_test` lists
   core's credential columns: after a core update a red one asks for a decision, not for a longer list by reflex.
 - **`local_envbar` only through `\core\di::get(local\envbar::class)`**: tests replace it with

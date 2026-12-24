@@ -97,8 +97,13 @@ class schema_add_cascade_delete extends clean {
      * number and lesson.feedback a switch. Only fields with no declared foreign key need an entry (the declared ones are
      * read, {@see is_declared_elsewhere()}), and only core's are listed: cascade_core_schema_test fails on a field
      * core adds until somebody decides on it.
+     *
+     * event.userid does name a user, and not always the owner: it is who created an event of a course, a group, a category
+     * or the site, which stays when that person goes, and 0 for the dates of an activity. The users cleaner deletes the
+     * events that are a user's alone.
      */
     protected const NOT_FOREIGN_KEYS = [
+        'user' => ['event' => ['userid' => 1]],
         'grade_grades' => [
             'competency_usercomp' => ['grade' => 1],
             'competency_usercompcourse' => ['grade' => 1],
@@ -140,8 +145,8 @@ class schema_add_cascade_delete extends clean {
      *
      * The userid fields in it have a name the rule knows, but core leaves them at 0 or NULL in the rows of a team, a
      * collaborative wiki, a guest or a group's override: as a guess, enough of those rows would have the reference refused
-     * and the text of every removed user kept. cascade_core_schema_test fails on a nullable one of core until somebody
-     * decides on it.
+     * and the text of every removed user kept. cascade_core_schema_test fails on a user reference of core until somebody
+     * decides on it. The calendar's courseid fields are here for the same reason: they are 0 in every personal event and feed.
      *
      * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
      * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
@@ -161,6 +166,10 @@ class schema_add_cascade_delete extends clean {
             'workshop_assessments' => ['reviewerid'],
             'badge_manual_award' => ['recipientid'],
             'notifications' => ['useridto'],
+        ],
+        'course' => [
+            'event' => ['courseid'],
+            'event_subscriptions' => ['courseid'],
         ],
         'question_attempt_steps' => ['question_attempt_step_data' => ['attemptstepid']],
         'grade_items' => ['grade_grades' => ['itemid']],

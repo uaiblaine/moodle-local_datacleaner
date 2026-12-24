@@ -53,6 +53,9 @@ class clean extends \local_datacleaner\clean {
 
         if (!$numusers) {
             echo "No users to delete.\n";
+            if (!self::$options['dryrun']) {
+                self::delete_personal_events();
+            }
             return;
         }
 
@@ -72,6 +75,27 @@ class clean extends \local_datacleaner\clean {
             // The SQL delete leaves the contexts of the deleted users behind.
             echo "Cleaning up context records.\n";
             \context_helper::cleanup_instances();
+            self::delete_personal_events();
+        }
+    }
+
+    /**
+     * Delete the calendar events that belong to a user who no longer exists and to nobody else: the personal ones, and the
+     * dates of a user's own override or extension.
+     *
+     * The cascade leaves the table alone ({@see \local_datacleaner\schema_add_cascade_delete::NOT_FOREIGN_KEYS}): the user
+     * of a course, group, category or site event is only who created it. The condition is the one core's calendar uses for
+     * the events of a user, see \core_calendar\local\event\strategies\raw_event_retrieval_strategy.
+     */
+    private static function delete_personal_events(): void {
+        global $DB;
+
+        $select = 'userid <> 0 AND courseid = 0 AND groupid = 0 AND categoryid = 0
+                   AND NOT EXISTS (SELECT 1 FROM {user} owner WHERE owner.id = {event}.userid)';
+        $count = $DB->count_records_select('event', $select);
+        if ($count) {
+            $DB->delete_records_select('event', $select);
+            echo "Deleted {$count} personal calendar events of removed users.\n";
         }
     }
 }

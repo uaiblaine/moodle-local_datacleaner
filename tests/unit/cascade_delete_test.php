@@ -586,8 +586,21 @@ final class cascade_delete_test extends advanced_testcase {
      * @param callable|null $before Called in the cleaner's execute(), once the discovery is done.
      */
     private function run_probe_wash(?callable $before): void {
-        global $CFG;
         cascadeprobe::$before = $before;
+        try {
+            $this->run_wash_of('datacleanercascadeprobe');
+        } finally {
+            cascadeprobe::$before = null;
+        }
+    }
+
+    /**
+     * Run a real wash of one cleaner on a site the safety checks pass, without its output.
+     *
+     * @param string $cleaner The cleaner's name.
+     */
+    private function run_wash_of(string $cleaner): void {
+        global $CFG;
 
         set_config('original_wwwroot', base64_encode('https://prod.example.com'));
         $CFG->config_php_settings[lib::FLAG_KEY] = true;
@@ -597,10 +610,9 @@ final class cascade_delete_test extends advanced_testcase {
 
         ob_start();
         try {
-            clean::run_wash([(object) ['name' => 'datacleanercascadeprobe', 'sortorder' => 10]], []);
+            clean::run_wash([(object) ['name' => $cleaner, 'sortorder' => 10]], []);
         } finally {
             ob_end_clean();
-            cascadeprobe::$before = null;
             // A real run logs its context through debugging(), which this test does not assert.
             $this->resetDebugging();
             clean::set_options(['force' => false, 'reset' => false]);
@@ -1016,6 +1028,114 @@ final class cascade_delete_test extends advanced_testcase {
                 'questionattemptid' => 1, 'sequencenumber' => '%d', 'state' => 'complete', 'timecreated' => 1,
             ]],
         ];
+    }
+
+    /**
+     * A calendar event with nothing but its owner fields set.
+     *
+     * @param array $fields The fields.
+     * @return int The new id.
+     */
+    private function calendar_event(array $fields): int {
+        global $DB;
+        return (int) $DB->insert_record('event', (object) ($fields + [
+            'name' => 'Clinic', 'description' => 'With my doctor', 'location' => 'Room 5', 'modulename' => '',
+            'eventtype' => 'user', 'timestart' => 1, 'uuid' => '',
+        ]));
+    }
+
+    /**
+     * A wash that removes users takes the calendar events that are theirs alone, a personal one and the date of their own
+     * override, whatever the share of the table's rows with user 0 (the dates of activities). The events a removed user
+     * created for a course, a group, a category or the site stay, and so do a kept user's.
+     *
+     * @param int $personal How many personal events a kept user has: enough for the field to pass the check of a guess, or one.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('personal_events_provider')]
+    public function test_wash_removes_the_personal_events_of_removed_users(int $personal): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $removed = (int) $generator->create_user()->id;
+        $user = $generator->create_user(['username' => 'stayshere']);
+        $course = (int) $generator->create_course()->id;
+        $group = (int) $generator->create_group(['courseid' => $course])->id;
+        $category = (int) $generator->create_category()->id;
+        set_config('keepusernames', $user->username, 'cleaner_delete_users');
+
+        $kept = [];
+        for ($i = 0; $i < $personal; $i++) {
+            $kept["personal {$i}"] = $this->calendar_event(['userid' => $user->id]);
+        }
+        $date = ['modulename' => 'assign', 'instance' => 1, 'eventtype' => 'due'];
+        $kept += [
+            'date of an activity' => $this->calendar_event(['courseid' => $course, 'userid' => 0] + $date),
+            'date of another activity' => $this->calendar_event(['courseid' => $course, 'userid' => 0] + $date),
+            'override of a kept user' => $this->calendar_event(['userid' => $user->id] + $date),
+            'course' => $this->calendar_event(['courseid' => $course, 'userid' => $removed, 'eventtype' => 'course']),
+            'group' => $this->calendar_event([
+                'courseid' => $course, 'groupid' => $group, 'userid' => $removed, 'eventtype' => 'group',
+            ]),
+            'category' => $this->calendar_event(['categoryid' => $category, 'userid' => $removed, 'eventtype' => 'category']),
+            'site' => $this->calendar_event(['courseid' => SITEID, 'userid' => $removed, 'eventtype' => 'site']),
+            'nobody' => $this->calendar_event(['userid' => 0]),
+        ];
+        $gone = [
+            'personal' => $this->calendar_event(['userid' => $removed]),
+            'override' => $this->calendar_event(['userid' => $removed] + $date),
+        ];
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed]));
+        $this->assertTrue($DB->record_exists('user', ['id' => $user->id]));
+        foreach ($gone as $what => $id) {
+            $this->assertFalse($DB->record_exists('event', ['id' => $id]), "{$what} event of the removed user");
+        }
+        foreach ($kept as $what => $id) {
+            $this->assertTrue($DB->record_exists('event', ['id' => $id]), "{$what} event");
+        }
+    }
+
+    /**
+     * The guess event.userid refused (two dates in a small table) and accepted (under the threshold).
+     *
+     * @return array
+     */
+    public static function personal_events_provider(): array {
+        return ['a small calendar' => [1], 'few activity dates' => [150]];
+    }
+
+    /**
+     * The calendar events and the calendar feeds of a removed course go beside the personal ones, which core stores with
+     * course 0; those stay, and so do a kept course's.
+     */
+    public function test_calendar_of_a_removed_course_goes_beside_personal_rows(): void {
+        global $DB;
+        $user = (int) $this->getDataGenerator()->create_user()->id;
+        $removed = (int) $this->getDataGenerator()->create_course()->id;
+        $course = (int) $this->getDataGenerator()->create_course()->id;
+        $write = fn(int $courseid, string $type) => [
+            'event' => $this->calendar_event(['courseid' => $courseid, 'userid' => $user, 'eventtype' => $type]),
+            'event_subscriptions' => (int) $DB->insert_record('event_subscriptions', (object) [
+                'url' => 'https://calendar.example.com/feed.ics', 'courseid' => $courseid, 'userid' => $user,
+                'eventtype' => $type, 'name' => 'Feed',
+            ]),
+        ];
+        $kept = [$write(0, 'user'), $write($course, 'course')];
+        $gone = $write($removed, 'course');
+
+        $this->discover_core(['course', 'event', 'event_subscriptions'], 'course');
+        $DB->delete_records('course', ['id' => $removed]);
+        $this->sweep(self::PORTABLE);
+
+        foreach ($gone as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), "{$table} of the removed course");
+        }
+        foreach ($kept as $rows) {
+            foreach ($rows as $table => $id) {
+                $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
+            }
+        }
     }
 
     /**

@@ -38,6 +38,10 @@ no longer reach the servers of a file it deletes.
   such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
 - Their quiz, assignment and lesson overrides, with the reason a teacher wrote, go too where some overrides are a group's,
   and their quiz answers where some steps name no user: one such row in a small table kept them all.
+- Their personal calendar events (name, description and location) and the dates of their own overrides and extensions go
+  too. Core stores the dates of activities with user 0, so nearly every site refused the reference and kept them all; a site
+  with few such dates accepted it and lost the course, group, category and site events a removed user had created.
+- Removing a course also removes its calendar events and feeds beside personal ones, which core stores with course 0.
 - A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
   others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
 - The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration
