@@ -96,11 +96,13 @@ class schema_add_cascade_delete extends clean {
      * For example competency_usercomp.grade is the competency's own grade, not a grade_grades id, quiz_slots.page a page
      * number and lesson.feedback a switch. Only fields with no declared foreign key need an entry (the declared ones are
      * read, {@see is_declared_elsewhere()}), and only core's are listed: cascade_core_schema_test fails on a field
-     * core adds until somebody decides on it.
+     * core adds until somebody decides on it. rating.scaleid is declared as a key to scale all the same, and holds the
+     * maximum points when it is positive and a scale's id only when it is negative.
      *
      * The fields under user do name a user, but only whose act made the row (who added, created or marked), and the row
      * belongs to a course, to the site or to somebody else: it stays when that person goes. The users cleaner deletes the
-     * calendar events, the calendar feeds and the question attempts that are a removed user's own.
+     * calendar events, the calendar feeds and the question attempts that are a removed user's own. It empties the forum posts,
+     * which carry the replies of others, and gives them and the pages of shared wikis to the guest account.
      */
     protected const NOT_FOREIGN_KEYS = [
         'user' => [
@@ -113,6 +115,11 @@ class schema_add_cascade_delete extends clean {
             'adminpresets' => ['userid' => 1],
             'adminpresets_app' => ['userid' => 1],
             'tool_monitor_rules' => ['userid' => 1],
+            'forum_discussions' => ['userid' => 1],
+            'forum_posts' => ['userid' => 1],
+            'rating' => ['userid' => 1],
+            'wiki_pages' => ['userid' => 1],
+            'wiki_versions' => ['userid' => 1],
         ],
         'grade_grades' => [
             'competency_usercomp' => ['grade' => 1],
@@ -130,6 +137,7 @@ class schema_add_cascade_delete extends clean {
             'forum' => ['scale' => 1],
             'glossary' => ['scale' => 1],
             'data' => ['scale' => 1],
+            'rating' => ['scaleid' => 1],
         ],
         'choice' => [
             'qtype_ddimageortext_drops' => ['choice' => 1],

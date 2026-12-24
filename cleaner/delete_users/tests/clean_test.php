@@ -101,6 +101,72 @@ final class clean_test extends \advanced_testcase {
     }
 
     /**
+     * Forum posts and wiki pages whose author an earlier wash removed: the text of the posts goes and the guest account becomes
+     * the author, which a dry run does not do. Two pages of one title cannot both be the guest's, so the second is left as it is.
+     */
+    public function test_shared_rows_of_users_removed_earlier_get_the_guest(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        set_config('keepusernames', $user->username, 'cleaner_delete_users');
+        $guest = (int) guest_user()->id;
+        $discuss = fn(int $starter, int $last) => (int) $DB->insert_record('forum_discussions', (object) [
+            'course' => 1, 'forum' => 1, 'name' => 'Title', 'userid' => $starter, 'usermodified' => $last,
+        ]);
+        $post = fn(int $discussion, int $userid) => (int) $DB->insert_record('forum_posts', (object) [
+            'discussion' => $discussion, 'userid' => $userid, 'subject' => 'Title', 'message' => 'Text', 'attachment' => '',
+        ]);
+        $page = fn(int $userid, string $title) => (int) $DB->insert_record('wiki_pages', (object) [
+            'subwikiid' => 1, 'title' => $title, 'cachedcontent' => 'Text', 'userid' => $userid,
+        ]);
+        $version = fn(int $userid) => (int) $DB->insert_record('wiki_versions', (object) [
+            'pageid' => 1, 'content' => 'Text', 'userid' => $userid,
+        ]);
+        $keptid = (int) $user->id;
+        $theirs = $discuss(999999999, $keptid);
+        $answered = $discuss($keptid, 999999998);
+        $post($theirs, 999999999);
+        $post($answered, $keptid);
+        $post($answered, 0);
+        foreach ([[999999999, 'A'], [999999998, 'A'], [999999999, 'B'], [$keptid, 'C'], [0, 'D']] as [$author, $title]) {
+            $page($author, $title);
+        }
+        array_map($version, [999999999, $keptid, 0]);
+        $state = fn() => [
+            array_values($DB->get_records_menu('forum_posts', null, 'id', 'id, message')),
+            array_values(array_map('array_values', array_map('get_object_vars', $DB->get_records(
+                'forum_discussions',
+                null,
+                'id',
+                'id, name, userid, usermodified'
+            )))),
+            array_map('intval', $DB->get_fieldset_select('forum_posts', 'userid', '1 = 1 ORDER BY id')),
+            array_map('intval', $DB->get_fieldset_select('wiki_pages', 'userid', '1 = 1 ORDER BY id')),
+            array_map('intval', $DB->get_fieldset_select('wiki_versions', 'userid', '1 = 1 ORDER BY id')),
+        ];
+        $before = $state();
+
+        new clean(['dryrun' => true]);
+        $this->execute();
+        $this->assertSame($before, $state());
+
+        new clean(['dryrun' => false]);
+        // The second run finds the guest's page of the first beside the one it left.
+        $output = $this->execute();
+        $this->execute();
+        $this->assertStringContainsString('Emptied 1 forum posts of removed users.', $output);
+        [$messages, $discussions, $authors, $pageauthors, $versionauthors] = $state();
+        $this->assertSame(['', 'Text', 'Text'], $messages);
+        $this->assertEquals([
+            [$theirs, get_string('forumsubjectdeleted', 'forum'), $guest, $keptid],
+            [$answered, 'Title', $keptid, $guest],
+        ], $discussions);
+        $this->assertSame([$guest, $keptid, 0], $authors);
+        $this->assertSame([$guest, 999999998, $guest, $keptid, 0], $pageauthors);
+        $this->assertSame([$guest, $keptid, 0], $versionauthors);
+        $this->assertEquals([1, 0, 0], $DB->get_fieldset_select('forum_posts', 'deleted', '1 = 1 ORDER BY id'));
+    }
+
+    /**
      * Run the cleaner and return what it printed.
      *
      * @return string

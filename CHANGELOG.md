@@ -31,8 +31,8 @@ no longer reach the servers of a file it deletes.
   key to another table is no reference, and core's undeclared ones (`quiz_slots.page`, `lesson.feedback`, `forum.scale`
   and eight more) are listed.
 - Removing users or courses also removes the text behind a field not named after its table: online text, assignment
-  feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki
-  pages, grades, SCORM and H5P results.
+  feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, the forum posts of a
+  removed course, individual wikis, grades, SCORM and H5P results.
 - Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
   rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
   such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
@@ -44,6 +44,15 @@ no longer reach the servers of a file it deletes.
   The calendar failed for everybody who saw an event of such a feed. A removed user's personal feeds still go.
 - Nor does it delete the scales that user made, with the grade items and grades that use them, the tags, the admin presets
   and the event monitor rules, on a site where the check of the guess accepted the field.
+- Removing whoever started a forum discussion no longer deletes the replies of the users who are kept, nor the ratings a
+  removed teacher gave to their posts. The removed user's posts stay empty, marked as removed, without their attachments,
+  tags and ratings, and the discussions the user started lose their title.
+- Removing a course or a user no longer deletes ratings of the courses that are kept because their maximum points equal the
+  id of a deleted scale, or of none.
+- Removing the last person who edited a page of a collaborative wiki no longer deletes the page with every version of it. A
+  removed user's individual wiki still goes whole.
+- The guest account becomes the author of the forum posts, discussions and wiki versions of removed users: Moodle left a
+  discussion out of the list, and failed on the history of a page, when the author did not exist.
 - Their personal calendar events (name, description and location) and the dates of their own overrides and extensions go
   too. Core stores the dates of activities with user 0, so nearly every site refused the reference and kept them all; a site
   with few such dates accepted it and lost the course, group, category and site events a removed user had created.

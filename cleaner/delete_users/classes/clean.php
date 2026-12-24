@@ -80,7 +80,8 @@ class clean extends \local_datacleaner\clean {
     }
 
     /**
-     * Delete what belongs to a user who no longer exists in the tables whose user field only names whose act made the row.
+     * Delete what belongs to a user who no longer exists in the tables whose user field only names whose act made the row, and
+     * take the user out of the rows that stay for others.
      *
      * The cascade leaves those tables alone ({@see \local_datacleaner\schema_add_cascade_delete::NOT_FOREIGN_KEYS}).
      */
@@ -88,6 +89,86 @@ class clean extends \local_datacleaner\clean {
         self::delete_personal_calendar('event', 'events');
         self::delete_personal_calendar('event_subscriptions', 'feeds');
         self::delete_question_attempts();
+        self::empty_forum_posts();
+        self::release_wiki_pages();
+    }
+
+    /**
+     * The condition on the rows of a table whose user field names a user who no longer exists; 0 names nobody.
+     *
+     * @param string $table The table.
+     * @param string $field The field.
+     * @return string
+     */
+    private static function gone_sql(string $table, string $field = 'userid'): string {
+        return "{$field} <> 0 AND NOT EXISTS (SELECT 1 FROM {user} owner WHERE owner.id = {{$table}}.{$field})";
+    }
+
+    /**
+     * Make the guest account the author of the rows of users who no longer exist: core joins the author to list a discussion
+     * and fails on a post or a wiki version without one.
+     *
+     * @param string $table The table.
+     * @param string $field The field that names the author.
+     */
+    private static function give_to_guest(string $table, string $field = 'userid'): void {
+        global $CFG, $DB;
+        $DB->set_field_select($table, $field, $CFG->siteguest, self::gone_sql($table, $field));
+    }
+
+    /**
+     * Empty the forum posts of users who no longer exist, as core's privacy provider does, and keep the rows: the replies of
+     * others hang from them. Unlike core, the title of a discussion they started goes too, being the subject of its first post.
+     */
+    private static function empty_forum_posts(): void {
+        global $DB;
+
+        $gone = self::gone_sql('forum_posts');
+        $count = $DB->count_records_select('forum_posts', $gone);
+        if ($count) {
+            $theirs = "component = 'mod_forum' AND itemid IN (SELECT id FROM {forum_posts} WHERE {$gone})";
+            $DB->delete_records_select('files', "{$theirs} AND filearea IN ('post', 'attachment')");
+            $DB->delete_records_select('tag_instance', "{$theirs} AND itemtype = 'forum_posts'");
+            // The ratings others gave to the post; the ones a removed user gave stay, being marks of somebody else's post.
+            $DB->delete_records_select('rating', "{$theirs} AND ratingarea = 'post'");
+            foreach (['subject' => '', 'message' => '', 'messageformat' => FORMAT_PLAIN, 'deleted' => 1] as $field => $value) {
+                $DB->set_field_select('forum_posts', $field, $value, $gone);
+            }
+            echo "Emptied {$count} forum posts of removed users.\n";
+        }
+        $title = get_string('forumsubjectdeleted', 'mod_forum');
+        $DB->set_field_select('forum_discussions', 'name', $title, self::gone_sql('forum_discussions'));
+
+        // Last: the author is what tells the rows above.
+        self::give_to_guest('forum_posts');
+        self::give_to_guest('forum_discussions');
+        self::give_to_guest('forum_discussions', 'usermodified');
+    }
+
+    /**
+     * Take the users who no longer exist out of the wiki pages and versions that are left. Core counts no contribution to a
+     * shared wiki as personal, so the text stays; a removed user's individual wiki goes through its subwiki.
+     */
+    private static function release_wiki_pages(): void {
+        global $CFG, $DB;
+
+        self::give_to_guest('wiki_versions');
+
+        // A subwiki, a title and an author are unique together. Core makes one page of a title, but nothing in the database
+        // holds that: one page of each title at most goes to the guest, so that a second one does not stop the wash.
+        $pages = $DB->get_fieldset_sql(
+            "SELECT MIN(page.id)
+               FROM {wiki_pages} page
+          LEFT JOIN {user} author ON author.id = page.userid
+          LEFT JOIN {wiki_pages} taken ON taken.subwikiid = page.subwikiid AND taken.title = page.title AND taken.userid = :guest
+              WHERE page.userid <> 0 AND author.id IS NULL AND taken.id IS NULL
+           GROUP BY page.subwikiid, page.title",
+            ['guest' => $CFG->siteguest]
+        );
+        foreach (array_chunk($pages, 10000) as $ids) {
+            [$sql, $params] = $DB->get_in_or_equal($ids);
+            $DB->set_field_select('wiki_pages', 'userid', $CFG->siteguest, "id {$sql}", $params);
+        }
     }
 
     /**
@@ -104,8 +185,7 @@ class clean extends \local_datacleaner\clean {
     private static function delete_personal_calendar(string $table, string $what): void {
         global $DB;
 
-        $select = "userid <> 0 AND courseid = 0 AND groupid = 0 AND categoryid = 0
-                   AND NOT EXISTS (SELECT 1 FROM {user} owner WHERE owner.id = {{$table}}.userid)";
+        $select = 'courseid = 0 AND groupid = 0 AND categoryid = 0 AND ' . self::gone_sql($table);
         $count = $DB->count_records_select($table, $select);
         if ($count) {
             $DB->delete_records_select($table, $select);

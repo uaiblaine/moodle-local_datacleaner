@@ -118,8 +118,8 @@ final class cascade_core_schema_test extends advanced_testcase {
         'course_completions.userid', 'course_modules_completion.userid', 'course_modules_viewed.userid', 'data_records.userid',
         'enrol_flatfile.userid', 'enrol_lti_users.userid', 'enrol_paypal.userid',
         'external_services_users.userid', 'external_tokens.userid', 'favourite.userid', 'forum_digests.userid',
-        'forum_discussion_subs.userid', 'forum_discussions.userid', 'forum_grades.userid', 'forum_posts.userid',
-        'forum_queue.userid', 'forum_read.userid', 'forum_subscriptions.userid', 'forum_track_prefs.userid',
+        'forum_discussion_subs.userid', 'forum_grades.userid', 'forum_queue.userid', 'forum_read.userid',
+        'forum_subscriptions.userid', 'forum_track_prefs.userid',
         'glossary_entries.userid', 'grade_grades.userid', 'grade_grades_history.userid', 'grade_import_values.userid',
         'groups_members.userid', 'h5pactivity_attempts.userid', 'infected_files.userid', 'lesson_attempts.userid',
         'lesson_branch.userid', 'lesson_grades.userid', 'lesson_timer.userid', 'lti_submission.userid',
@@ -128,14 +128,13 @@ final class cascade_core_schema_test extends advanced_testcase {
         'messageinbound_messagelist.userid', 'mnet_session.userid', 'oauth2_refresh_token.userid',
         'oauth2_server_client_auth_codes.userid', 'oauth2_server_client_granted_scopes.userid', 'payments.userid',
         'portfolio_instance_user.userid', 'portfolio_log.userid', 'portfolio_tempdata.userid', 'post.userid',
-        'quiz_attempts.userid', 'quiz_grades.userid', 'rating.userid', 'rest_api_tokens.userid', 'role_assignments.userid',
+        'quiz_attempts.userid', 'quiz_grades.userid', 'rest_api_tokens.userid', 'role_assignments.userid',
         'scorm_aicc_session.userid', 'scorm_attempt.userid', 'tiny_autosave.userid', 'tool_cohortroles.userid',
         'tool_dataprivacy_request.userid', 'tool_mfa.userid', 'tool_mfa_auth.userid', 'tool_mfa_secrets.userid',
         'tool_monitor_history.userid', 'tool_monitor_subscriptions.userid',
         'tool_policy_acceptances.userid', 'user_devices.userid', 'user_enrolments.userid', 'user_info_data.userid',
         'user_lastaccess.userid', 'user_password_history.userid', 'user_password_resets.userid', 'user_preferences.userid',
-        'user_private_key.userid', 'wiki_locks.userid', 'wiki_pages.userid', 'wiki_versions.userid',
-        'workshop_aggregations.userid',
+        'user_private_key.userid', 'wiki_locks.userid', 'workshop_aggregations.userid',
     ];
 
     /** Fields core declares with a key to the wrong table that the discovery reads by name all the same. */
@@ -268,10 +267,10 @@ final class cascade_core_schema_test extends advanced_testcase {
         $this->assertSame([], array_intersect(self::ZERO_GUESSES, self::NAMED_GUESSES));
 
         // A field that names whose act made a row of others is neither a guess nor a known reference; the cleaner of the
-        // users deletes the calendar rows and the question attempts that are a user's own.
+        // users deletes the calendar rows and the question attempts that are a user's own, and empties the forum posts.
         $acts = [
             'event', 'event_subscriptions', 'question_attempt_steps', 'scale', 'scale_history', 'tag', 'adminpresets',
-            'adminpresets_app', 'tool_monitor_rules',
+            'adminpresets_app', 'tool_monitor_rules', 'forum_discussions', 'forum_posts', 'rating', 'wiki_pages', 'wiki_versions',
         ];
         foreach ($acts as $table) {
             $this->assertNotNull(self::$schema->getTable($table)?->getField('userid'), $table);
@@ -319,7 +318,7 @@ final class cascade_core_schema_test extends advanced_testcase {
 
         $others = [
             'user workshop_submissions.gradeoverby', 'user question.createdby', 'user badge_manual_award.issuerid',
-            'grade_categories grade_items.categoryid', 'groupings course_modules.groupingid',
+            'grade_categories grade_items.categoryid', 'groupings course_modules.groupingid', 'scale rating.scaleid',
         ];
         $this->assertSame([], array_intersect($others, array_keys(self::discover())));
 

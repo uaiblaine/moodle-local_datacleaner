@@ -937,16 +937,17 @@ final class cascade_delete_test extends advanced_testcase {
 
     /**
      * A removed user's own wiki and feedback answers go though most rows of their tables name nobody: core stores a
-     * collaborative wiki, and the answers of a guest, with userid 0, and those stay with their text.
+     * collaborative wiki, and the answers of a guest, with userid 0, and those stay with their text. The page names whoever
+     * saved it last, which is the removed user in the wikis of the others too.
      */
     public function test_wikis_and_answers_go_beside_rows_that_name_nobody(): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
         $removed = $this->getDataGenerator()->create_user();
-        $write = function (int $userid, int $number) use ($DB): array {
+        $write = function (int $userid, int $number) use ($DB, $removed): array {
             $subwiki = $DB->insert_record('wiki_subwikis', (object) ['wikiid' => $number, 'groupid' => 0, 'userid' => $userid]);
             $rows = ['wiki_subwikis' => $subwiki, 'wiki_pages' => $DB->insert_record('wiki_pages', (object) [
-                'subwikiid' => $subwiki, 'title' => 'Page', 'cachedcontent' => 'text', 'userid' => 0,
+                'subwikiid' => $subwiki, 'title' => 'Page', 'cachedcontent' => 'text', 'userid' => $removed->id,
             ])];
             $answers = ['feedback_completed' => 'feedback_value', 'feedback_completedtmp' => 'feedback_valuetmp'];
             foreach ($answers as $done => $value) {
@@ -1273,6 +1274,150 @@ final class cascade_delete_test extends advanced_testcase {
         foreach ($kept as $table => $id) {
             $this->assertTrue($DB->record_exists($table, ['id' => $id]), $table);
         }
+    }
+
+    /**
+     * The discussions a removed user started, and the ones they replied to, stay with the replies and the ratings of the users
+     * who are kept, a rating whose maximum points are no scale's id included; the text, the attachments, the tags and the
+     * received ratings of the removed user's posts go. The forum shows them to a kept student: core lists no discussion, and
+     * shows no post, whose author does not exist.
+     */
+    public function test_wash_keeps_the_replies_to_the_posts_of_a_removed_user(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/forum/externallib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = $generator->create_and_enrol($course, 'editingteacher');
+        $student = $generator->create_and_enrol($course, 'student', ['username' => 'stayshere']);
+        set_config('keepusernames', $student->username, 'cleaner_delete_users');
+        $forum = $generator->create_module('forum', ['course' => $course->id]);
+        $context = \context_module::instance($forum->cmid);
+        $forums = $generator->get_plugin_generator('mod_forum');
+
+        $write = function (\stdClass $author, \stdClass $replier, string $name) use ($DB, $course, $forum, $context, $forums) {
+            $this->setUser($author);
+            $discussion = (int) $forums->create_discussion([
+                'course' => $course->id, 'forum' => $forum->id, 'userid' => $author->id, 'name' => $name,
+                'message' => "Text of {$name}",
+            ])->id;
+            $first = (int) $DB->get_field('forum_discussions', 'firstpost', ['id' => $discussion]);
+            $reply = (int) $forums->create_post([
+                'discussion' => $discussion, 'parent' => $first, 'userid' => $replier->id, 'subject' => "Re: {$name}",
+                'message' => "Reply to {$name}",
+            ])->id;
+            foreach ([[$first, $replier], [$reply, $author]] as [$post, $rater]) {
+                get_file_storage()->create_file_from_string([
+                    'contextid' => $context->id, 'component' => 'mod_forum', 'filearea' => 'attachment', 'itemid' => $post,
+                    'filepath' => '/', 'filename' => 'a.txt',
+                ], 'x');
+                \core_tag_tag::set_item_tags('mod_forum', 'forum_posts', $post, $context, ["tag{$post}"]);
+                $DB->insert_record('rating', (object) [
+                    'contextid' => $context->id, 'component' => 'mod_forum', 'ratingarea' => 'post', 'itemid' => $post,
+                    'scaleid' => 100, 'rating' => 80, 'userid' => $rater->id, 'timecreated' => 1, 'timemodified' => 1,
+                ]);
+            }
+            return [$discussion, $first, $reply];
+        };
+        [$theirs, $gonefirst, $keptreply] = $write($removed, $student, 'Exam doubts');
+        [$own, $keptfirst, $gonereply] = $write($student, $removed, 'Study group');
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed->id]));
+        $traces = fn(int $post): array => [
+            $DB->record_exists('files', ['component' => 'mod_forum', 'itemid' => $post, 'filename' => 'a.txt']),
+            $DB->record_exists('tag_instance', ['component' => 'mod_forum', 'itemid' => $post]),
+            $DB->record_exists('rating', ['component' => 'mod_forum', 'itemid' => $post]),
+        ];
+        foreach ([$gonefirst, $gonereply] as $post) {
+            $row = $DB->get_record('forum_posts', ['id' => $post], '*', MUST_EXIST);
+            $this->assertSame(['', '', '1'], [$row->subject, $row->message, (string) $row->deleted]);
+            $this->assertSame([false, false, false], $traces($post));
+        }
+        // The rating a removed teacher gave to a kept student's post is one of these.
+        foreach ([$keptfirst => 'Text of Study group', $keptreply => 'Reply to Exam doubts'] as $post => $message) {
+            $row = $DB->get_record('forum_posts', ['id' => $post], '*', MUST_EXIST);
+            $this->assertSame([$message, '0', $student->id], [$row->message, (string) $row->deleted, $row->userid]);
+            $this->assertSame([true, true, true], $traces($post));
+        }
+
+        // The door: the list of discussions and the posts of each, as the kept student reads them.
+        $this->setUser($student);
+        $list = \mod_forum_external::get_forum_discussions($forum->id)['discussions'];
+        $names = array_column($list, 'name', 'discussion');
+        ksort($names);
+        $this->assertSame([$theirs => get_string('forumsubjectdeleted', 'forum'), $own => 'Study group'], $names);
+        foreach ([$theirs => $keptreply, $own => $keptfirst] as $discussion => $post) {
+            $posts = \mod_forum_external::get_discussion_posts($discussion, 'created', 'ASC')['posts'];
+            // Core's own call for the read tracking, about a forum object it builds itself.
+            $this->resetDebugging();
+            $this->assertCount(2, $posts);
+            $this->assertSame([$post], array_values(array_map(
+                fn($shown) => (int) $shown->id,
+                array_filter($posts, fn($shown) => !$shown->isdeleted)
+            )));
+        }
+    }
+
+    /**
+     * The page of a collaborative wiki stays with every version when a removed user saved it last, and its history opens; the
+     * removed user's own wiki goes whole, the version a kept teacher saved included.
+     */
+    public function test_wash_keeps_the_shared_wiki_pages_a_removed_user_edited(): void {
+        global $CFG, $DB, $PAGE;
+        require_once($CFG->dirroot . '/mod/wiki/pagelib.php');
+        // Every guess is accepted.
+        set_config('mismatch_threshold', 0, 'local_datacleaner');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $removed = $generator->create_and_enrol($course, 'editingteacher');
+        $kept = $generator->create_and_enrol($course, 'editingteacher', ['username' => 'stayshere']);
+        set_config('keepusernames', $kept->username, 'cleaner_delete_users');
+        $wikis = $generator->get_plugin_generator('mod_wiki');
+        $write = function (string $mode, int $owner) use ($course, $generator, $kept, $removed, $wikis): array {
+            $wiki = $generator->create_module('wiki', ['course' => $course->id, 'wikimode' => $mode]);
+            $page = ['title' => 'Shared', 'group' => 0, 'userid' => $owner];
+            foreach ([[$kept, 'First'], [$removed, 'Second']] as [$author, $content]) {
+                $this->setUser($author);
+                $id = (int) $wikis->create_page($wiki, $page + ['content' => $content])->id;
+            }
+            return [$wiki, $id];
+        };
+        [$wiki, $shared] = $write('collaborative', 0);
+        [, $individual] = $write('individual', (int) $removed->id);
+        $contents = fn(int $page): array =>
+            $DB->get_fieldset_select('wiki_versions', 'content', 'pageid = ? ORDER BY version', [$page]);
+        $this->assertSame(['', 'First', 'Second'], $contents($shared));
+        $this->assertSame(['', 'First', 'Second'], $contents($individual));
+
+        $this->run_wash_of('delete_users');
+
+        $this->assertFalse($DB->record_exists('user', ['id' => $removed->id]));
+        $this->assertFalse($DB->record_exists('wiki_pages', ['id' => $individual]));
+        $this->assertSame([], $contents($individual));
+        $this->assertTrue($DB->record_exists('wiki_pages', ['id' => $shared]));
+        $this->assertSame(['', 'First', 'Second'], $contents($shared));
+
+        // The door: the history and the list of updated pages, whose rows core draws from the author of each.
+        $this->setUser($kept);
+        $cm = get_coursemodule_from_instance('wiki', $wiki->id);
+        $page = $DB->get_record('wiki_pages', ['id' => $shared], '*', MUST_EXIST);
+        $PAGE = new \moodle_page();
+        $PAGE->set_cm($cm, $course);
+        $history = new \page_wiki_history($wiki, wiki_get_subwiki($page->subwikiid), $cm);
+        $history->set_page($page);
+        $history->set_url();
+        ob_start();
+        try {
+            $history->print_content();
+        } finally {
+            $html = ob_get_clean();
+        }
+        $this->assertStringContainsString(fullname($kept), $html);
+        $this->assertStringContainsString(fullname(guest_user()), $html);
+        $this->assertEquals(guest_user()->id, $page->userid);
     }
 
     /**
