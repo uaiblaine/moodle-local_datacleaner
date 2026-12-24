@@ -152,8 +152,9 @@ final class cascade_core_schema_test extends advanced_testcase {
     }
 
     /**
-     * The tables that hold what a user wrote are reached through a field not named after their parent; a field of the
-     * same kind that names somebody else's act (who graded, who created) is not.
+     * The tables that hold what a user wrote are reached through a field not named after their parent, or through a
+     * userid core leaves at 0 in the rows of a group or a guest; a field that names somebody else's act (who graded, who
+     * created) is not followed.
      */
     public function test_content_references_are_reached(): void {
         $content = array_keys(array_filter(self::discover(), fn($marker) => $marker === 'C'));
@@ -170,8 +171,12 @@ final class cascade_core_schema_test extends advanced_testcase {
             'h5pactivity_attempts h5pactivity_attempts_results.attemptid',
             'question_attempt_steps question_attempt_step_data.attemptstepid',
             'scorm_attempt scorm_scoes_value.attemptid',
+            'user assign_submission.userid',
             'user badge_manual_award.recipientid',
+            'user feedback_completed.userid',
+            'user feedback_completedtmp.userid',
             'user notifications.useridto',
+            'user wiki_subwikis.userid',
             'user workshop_assessments.reviewerid',
             'user workshop_submissions.authorid',
             'wiki_pages wiki_versions.pageid',

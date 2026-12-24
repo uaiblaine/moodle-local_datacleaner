@@ -1,6 +1,6 @@
 # Changelog
 
-## [2026122400] - Unreleased (fork 2026010130+uai.9)
+## [2026122401] - Unreleased (fork 2026010130+uai.9)
 
 **Upgrade:** a wash removes more than before. On the copy, connect the backpacks, the WebDAV, Equella and portfolio
 instances again and register the site again if the copy needs them. A copy with cache servers of its own in
@@ -33,6 +33,9 @@ no longer reach the servers of a file it deletes.
 - Removing users or courses also removes the text behind a field not named after its table: online text, assignment
   feedback, workshop submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki
   pages, grades, SCORM and H5P results.
+- Removing users also removes their assignment submissions, individual wikis and feedback answers on a site where many
+  rows of those tables belong to teams, collaborative wikis or guests, which core stores with user 0. More than 5 % of
+  such rows, or one in a table of 100 rows or fewer, kept the submissions and the text of every removed user.
 - A row whose reference is 0 or empty stays when the wash checks a guessed reference too: a few team submissions among many
   others (their user is 0) were deleted from the courses that are kept, and the groups' text would have gone with them.
 - The settings the config cleaner deletes are gone for Moodle at once: they stayed in force from the shared configuration

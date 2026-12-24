@@ -315,7 +315,10 @@ never one, and neither are the core fields that only share a name (a quiz slot's
 a plugin outside core that keeps a number under the name of a table, with no key declared, can still be mistaken. The text
 users wrote that sits behind another field name is followed from a list: assignment submissions and feedback, workshop
 submissions and assessments, database entries, quiz answers, feedback answers, forum posts, wiki pages, grades, SCORM and
-H5P results. The summary of each quiz answer (`question_attempts.responsesummary`) stays, without its attempt. Each guess is checked against the data first: a
+H5P results. The summary of each quiz answer (`question_attempts.responsesummary`) stays, without its attempt. That list is
+known and not guessed, so the check below does not apply to it; the user of an assignment submission, a wiki and a
+feedback answer is in it too, because core stores none for a team, a collaborative wiki or a guest, and enough of those
+would fail the check. Each guess is checked against the data first: a
 field whose values mostly match no row of the table it seems to reference is not taken for a reference (the
 "Mismatch threshold" setting), and the rows of an accepted one that name a row already gone are deleted. On PostgreSQL
 the accepted references become `ON DELETE CASCADE` foreign keys for the length of the wash, dropped again when it ends.

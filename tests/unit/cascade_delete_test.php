@@ -880,13 +880,17 @@ final class cascade_delete_test extends advanced_testcase {
     }
 
     /**
-     * Core stores a team submission with userid 0: it names no user, so the check of the guessed user reference leaves it,
-     * and with it the group's text, though the share of such rows is under the threshold. The submission of a user who
-     * no longer exists goes with its text (the control).
+     * Core stores a team submission with userid 0: it names no user, so it stays with the group's text, a few such rows
+     * or nearly all of them. The submission of a user who no longer exists, or whom the wash deletes, goes with its text
+     * whatever the share of team rows, and the one of a kept user stays (the controls).
+     *
+     * @param int $individual How many submissions of a kept user stand beside the three of teams.
      */
-    public function test_team_submissions_and_their_text_are_kept(): void {
+    #[\PHPUnit\Framework\Attributes\DataProvider('individual_submissions_provider')]
+    public function test_team_submissions_and_their_text_are_kept(int $individual): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
         $now = time();
         $submit = function (int $userid, int $groupid, int $attempt) use ($DB, $now): array {
             $submission = (int) $DB->insert_record('assign_submission', (object) [
@@ -897,22 +901,75 @@ final class cascade_delete_test extends advanced_testcase {
                 'assignment' => 1, 'submission' => $submission, 'onlinetext' => 'essay', 'onlineformat' => 1,
             ])];
         };
-        for ($i = 0; $i < 150; $i++) {
-            $submit((int) $user->id, 0, $i);
+        $kept = [];
+        for ($i = 0; $i < $individual; $i++) {
+            $kept[] = $submit((int) $user->id, 0, $i);
         }
-        $teams = [$submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0)];
-        [$orphan, $orphantext] = $submit(999999999, 0, 0);
+        array_push($kept, $submit(0, 1, 0), $submit(0, 2, 0), $submit(0, 3, 0));
+        $gone = [$submit(999999999, 0, 0), $submit((int) $removed->id, 0, 0)];
 
         $this->discover_core(['user', 'assign_submission', 'assignsubmission_onlinetext'], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
         $this->sweep(self::PORTABLE);
 
-        // The reference was accepted, so the rows were under the threshold.
-        $this->assertContains(['user', 'assign_submission', 'userid'], $this->references());
-        $this->assertFalse($DB->record_exists('assign_submission', ['id' => $orphan]));
-        $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $orphantext]));
-        foreach ($teams as [$submission, $text]) {
+        foreach ($gone as [$submission, $text]) {
+            $this->assertFalse($DB->record_exists('assign_submission', ['id' => $submission]));
+            $this->assertFalse($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+        foreach ($kept as [$submission, $text]) {
             $this->assertTrue($DB->record_exists('assign_submission', ['id' => $submission]));
             $this->assertTrue($DB->record_exists('assignsubmission_onlinetext', ['id' => $text]));
+        }
+    }
+
+    /**
+     * Team submissions under the default mismatch threshold, and as most of the rows.
+     *
+     * @return array
+     */
+    public static function individual_submissions_provider(): array {
+        return ['a few team submissions' => [150], 'mostly team submissions' => [1]];
+    }
+
+    /**
+     * A removed user's own wiki and feedback answers go though most rows of their tables name nobody: core stores a
+     * collaborative wiki, and the answers of a guest, with userid 0, and those stay with their text.
+     */
+    public function test_wikis_and_answers_go_beside_rows_that_name_nobody(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $removed = $this->getDataGenerator()->create_user();
+        $write = function (int $userid, int $number) use ($DB): array {
+            $subwiki = $DB->insert_record('wiki_subwikis', (object) ['wikiid' => $number, 'groupid' => 0, 'userid' => $userid]);
+            $rows = ['wiki_subwikis' => $subwiki, 'wiki_pages' => $DB->insert_record('wiki_pages', (object) [
+                'subwikiid' => $subwiki, 'title' => 'Page', 'cachedcontent' => 'text', 'userid' => 0,
+            ])];
+            $answers = ['feedback_completed' => 'feedback_value', 'feedback_completedtmp' => 'feedback_valuetmp'];
+            foreach ($answers as $done => $value) {
+                $rows[$done] = $DB->insert_record($done, (object) ['feedback' => 1, 'userid' => $userid, 'guestid' => '']);
+                $rows[$value] = $DB->insert_record($value, (object) [
+                    'course_id' => 0, 'item' => $number, 'completed' => $rows[$done], 'value' => 'answer',
+                ]);
+            }
+            return $rows;
+        };
+        $kept = [$write((int) $user->id, 1), $write(0, 2), $write(0, 3), $write(0, 4)];
+        $gone = $write((int) $removed->id, 5);
+
+        $this->discover_core([
+            'user', 'wiki_subwikis', 'wiki_pages', 'feedback_completed', 'feedback_value', 'feedback_completedtmp',
+            'feedback_valuetmp',
+        ], 'user');
+        $DB->delete_records('user', ['id' => $removed->id]);
+        $this->sweep(self::PORTABLE);
+
+        foreach ($gone as $table => $id) {
+            $this->assertFalse($DB->record_exists($table, ['id' => $id]), "{$table} of the removed user");
+        }
+        foreach ($kept as $index => $rows) {
+            foreach ($rows as $table => $id) {
+                $this->assertTrue($DB->record_exists($table, ['id' => $id]), "{$table} of writer {$index}");
+            }
         }
     }
 

@@ -138,12 +138,20 @@ class schema_add_cascade_delete extends clean {
     /**
      * References to what a user wrote or received that the name rule misses, as [parent][child] => fields.
      *
+     * The userid fields in it have a name the rule knows, but core leaves them at 0 in the rows of a team, of a
+     * collaborative wiki or of a guest: as a guess, enough of those rows would have the reference refused and the text of
+     * every removed user kept.
+     *
      * A list and not every declared key on purpose: most of the others name somebody else's act or an optional
      * link (question.createdby, grade_items.categoryid), and a cascade through them would delete the content of the
      * courses that are kept. {@see SUBPLUGIN_CONTENT} adds the tables of assignment subplugins.
      */
     protected const CONTENT_REFERENCES = [
         'user' => [
+            'assign_submission' => ['userid'],
+            'wiki_subwikis' => ['userid'],
+            'feedback_completed' => ['userid'],
+            'feedback_completedtmp' => ['userid'],
             'workshop_submissions' => ['authorid'],
             'workshop_assessments' => ['reviewerid'],
             'badge_manual_award' => ['recipientid'],
@@ -225,7 +233,7 @@ class schema_add_cascade_delete extends clean {
     }
 
     /**
-     * Is the field one of the references to users' content the name rule misses ({@see CONTENT_REFERENCES})?
+     * Is the field one of the known references to users' content ({@see CONTENT_REFERENCES})?
      *
      * @param string $parent The parent table.
      * @param \xmldb_table $table The child table.
@@ -361,7 +369,7 @@ class schema_add_cascade_delete extends clean {
      * first, under the mismatch_threshold setting (a percentage, default 5): with a threshold, orphans
      * are deleted only when the table has more than 100 rows and the orphans are under the threshold,
      * otherwise the field is not treated as a reference; with a threshold of 0, orphans are always deleted.
-     * A row whose field is NULL or 0 (a team submission's userid) names no parent: it counts as a mismatch and is never
+     * A row whose field is NULL or 0 (a group override's userid) names no parent: it counts as a mismatch and is never
      * deleted. The same check runs on every database; a statement the database refuses throws to the caller.
      *
      * A content reference is known, not guessed: it is accepted whatever the data says, and its orphans are deleted
@@ -724,10 +732,11 @@ class schema_add_cascade_delete extends clean {
                 $willuse = self::will_use_table($checks, $fieldname)
                     && !self::is_declared_elsewhere($parent, $table, $fieldname)
                     && self::can_foreign_key_be_added($parent, $tablename, $fieldname);
-                $content = !$willuse && self::is_content_reference($parent, $table, $fieldname);
+                // Asked of a field the name rule matches too: a known reference is not refused over its rows with a 0.
+                $content = self::is_content_reference($parent, $table, $fieldname);
 
                 if ($willuse || $content) {
-                    self::debug(($willuse ? 'X ' : 'C ') . " {$parent}: {$fieldname} in {$tablename}\n");
+                    self::debug(($content ? 'C ' : 'X ') . " {$parent}: {$fieldname} in {$tablename}\n");
 
                     unset(self::$unrelated[$tablename]);
 
